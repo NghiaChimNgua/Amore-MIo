@@ -1,0 +1,71 @@
+$ orchestra ask --provider claude "hi"   (desktop mode)
+error: Claude API calls are off in desktop mode: Claude Desktop is the conductor. Switch with `orchestra mode api`.
+exit=1
+
+$ ORCHESTRA_MODE=api orchestra init
+mode:     api
+
+Next: `orchestra secrets set deepseek`, then `orchestra health --online`.
+
+$ ORCHESTRA_MODE=api orchestra run "test goal" --project PRJ-dd47466f   (no Anthropic credential anywhere)
+planning with Claude...
+Traceback (most recent call last):
+  File "<project>/.venv/bin/orchestra", line 12, in <module>
+    sys.exit(main())
+             ^^^^^^
+  File "<project>/orchestra/cli.py", line 244, in main
+    return args.fn(cfg, args) or 0
+           ^^^^^^^^^^^^^^^^^^
+  File "<project>/orchestra/cli.py", line 129, in cmd_run
+    result = conductor.run(cfg, _store(cfg), args.project, args.goal, progress=lambda m: print(m, file=sys.stderr))
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<project>/orchestra/conductor.py", line 59, in run
+    r = claude_api.complete(cfg, store, f"Goal:\n{goal}", system=PLANNER_SYSTEM.format(max_tasks=max_tasks),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<project>/orchestra/integrations/claude_api.py", line 82, in complete
+    return logged_call(cfg, store, provider="anthropic", model=role["model"], purpose=purpose,
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<project>/orchestra/integrations/base.py", line 59, in logged_call
+    result = call()
+             ^^^^^^
+  File "<project>/orchestra/integrations/claude_api.py", line 54, in call
+    with client(cfg).beta.messages.stream(**params) as stream:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<project>/.venv/lib/python3.12/site-packages/anthropic/lib/streaming/_beta_messages.py", line 199, in __enter__
+    raw_stream = self.__api_request()
+                 ^^^^^^^^^^^^^^^^^^^^
+  File "<project>/.venv/lib/python3.12/site-packages/anthropic/_base_client.py", line 1818, in post
+    return cast(ResponseT, self.request(cast_to, opts, stream=stream, stream_cls=stream_cls))
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<project>/.venv/lib/python3.12/site-packages/anthropic/_base_client.py", line 1344, in request
+    return self._request(cast_to, options, stream=stream, stream_cls=stream_cls)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<project>/.venv/lib/python3.12/site-packages/anthropic/_base_client.py", line 1378, in _request
+    response, prepared = self._attempt_request(
+                         ^^^^^^^^^^^^^^^^^^^^^^
+  File "<project>/.venv/lib/python3.12/site-packages/anthropic/_base_client.py", line 1544, in _attempt_request
+    request = self._build_request(options, retries_taken=retries_taken)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<project>/.venv/lib/python3.12/site-packages/anthropic/_base_client.py", line 707, in _build_request
+    headers = self._build_headers(options, retries_taken=retries_taken)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<project>/.venv/lib/python3.12/site-packages/anthropic/_base_client.py", line 636, in _build_headers
+    self._validate_headers(headers, omitted)
+  File "<project>/.venv/lib/python3.12/site-packages/anthropic/_client.py", line 397, in _validate_headers
+    raise TypeError(
+TypeError: "Could not resolve authentication method. Expected one of api_key, auth_token, or credentials to be set. Or for the `Authorization` header to be explicitly omitted"
+exit=1
+
+== effect in SQLite ==
+plans  tasks
+-----  -----
+0      0    
+provider   model            mode  purpose  status  error                                                                                                                   
+---------  ---------------  ----  -------  ------  ------------------------------------------------------------------------------------------------------------------------
+anthropic  claude-opus-5-5  api   plan     error   TypeError: "Could not resolve authentication method. Expected one of api_key, auth_token, or credentials to be set. Or f
+
+$ ORCHESTRA_MODE=api orchestra health --online
+[OK  ] mode                 api
+[OK  ] database             <project>/acceptance/phase2/roots/apimode-000058/storage/orchestra.db (schema v2)
+[WARN] anthropic key        not in Keychain/env; the SDK will try an `ant auth login` profile
+[FAIL] anthropic online     TypeError: "Could not resolve authentication method. Expected one of api_key, auth_token, or credentials to be set. Or for the `Authorization` header to be explicitly omitted"

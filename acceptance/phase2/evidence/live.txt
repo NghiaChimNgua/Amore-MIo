@@ -1,0 +1,27 @@
+$ pytest -m live -v   (real DeepSeek: 2 calls, isolated temp root)
+tests/live/test_live.py::test_deepseek_online_and_worker PASSED          [ 50%]
+tests/live/test_live.py::test_claude_api_mode SKIPPED (no anthropic ...) [100%]
+SKIPPED [1] tests/live/test_live.py:28: no anthropic key (orchestra secrets set anthropic)
+================= 1 passed, 1 skipped, 79 deselected in 11.77s =================
+
+== live run SQLite records ==
+
+== live run SQLite records (copied to evidence/live-run.db) ==
+task_key  status     attempts  summary                                                                         
+--------  ---------  --------  --------------------------------------------------------------------------------
+a         COMPLETED  1         391                                                                             
+b         COMPLETED  1         Computed the square of the number from the earlier task result: 391^2 = 152,881.
+task_id        model            status  stop_reason  input_tokens  output_tokens  reasoning_tokens  cost_usd  latency_ms  sent_bytes
+-------------  ---------------  ------  -----------  ------------  -------------  ----------------  --------  ----------  ----------
+TASK-2b28270e  deepseek-v4-pro  ok      stop         135           307            182               0.00141   3245        1834      
+TASK-cf1f9f8b  deepseek-v4-pro  ok      stop         231           579            292               0.00261   5721        2210      
+printf('total cost: %.5f USD', SUM(cost_usd))
+---------------------------------------------
+total cost: 0.00403 USD                      
+
+== dependency check: b's prompt fingerprint differs and b's result cites a's number ==
+["391 squared is 152,881"]
+task_id        uncached_in  cached_in  prompt_total
+-------------  -----------  ---------  ------------
+TASK-2b28270e  135          384        519         
+TASK-cf1f9f8b  231          384        615         

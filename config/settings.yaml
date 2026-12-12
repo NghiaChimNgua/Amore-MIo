@@ -1,0 +1,24 @@
+# AI Orchestra runtime settings. Non-secret values only: API keys live in the macOS Keychain.
+# Switch mode with `orchestra mode desktop|api`, or per shell with ORCHESTRA_MODE=desktop|api.
+
+# desktop: Claude Desktop (subscription) is the conductor and calls this runtime over MCP.
+#          The runtime never calls the Anthropic API in this mode.
+# api:     the runtime calls Claude through the Anthropic API (pay-as-you-go).
+# Only one conductor is active at a time. Projects, tasks and outputs are shared by both modes.
+mode: desktop
+
+# Projects, the database, documents and outputs. Relative paths resolve from the project root.
+data_dir: storage
+
+# Per-request limits for cloud calls. DeepSeek returns a whole answer at once; a 64K-token
+# answer takes about 12 minutes, so the wait must be longer than that.
+request_timeout_s: 1800
+max_retries: 2
+
+# Worker pool. Benchmark before raising cloud_workers to 5.
+cloud_workers: 3          # DeepSeek tasks running at once, across all orchestra processes
+task_max_attempts: 3      # network errors, rate limits and malformed output are retried up to this
+max_tasks_per_plan: 12
+
+# `orchestra health` fails below this much free SSD space.
+min_free_disk_gb: 20

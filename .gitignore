@@ -1,0 +1,51 @@
+# Credentials and local secrets
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+*.keychain
+*.keychain-db
+*keychain*export*
+secrets.json
+credentials.json
+
+# Python environments and generated files
+.venv/
+.venv.nosync/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Runtime state and databases
+storage/
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite3-*
+*.log
+*.log.*
+
+# Acceptance harness runtime data (reports and evidence remain tracked)
+acceptance/phase2/roots/
+acceptance/phase2/evidence/live-run.db
+
+# Temporary files and operating-system metadata
+*.tmp
+*.temp
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db

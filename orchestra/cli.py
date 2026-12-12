@@ -1,0 +1,255 @@
+"""`orchestra` command line: setup, health, mode switching, inspection."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import shutil
+import sys
+import time
+from pathlib import Path
+
+from orchestra import config, health, secrets
+from orchestra.database import InvalidTransition, NotFound, Store
+from orchestra.integrations.base import ModeError, ProviderError
+
+
+def _store(cfg: config.Config) -> Store:
+    return Store(cfg.db_path)
+
+
+def _setup_logging(cfg: config.Config) -> None:
+    cfg.data_dir.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(filename=cfg.data_dir / "orchestra.log", level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+
+def _table(rows: list[dict], cols: list[str]) -> None:
+    if not rows:
+        print("(none)")
+        return
+    widths = {c: min(60, max(len(c), *(len(str(r.get(c, ""))) for r in rows))) for c in cols}
+    print("  ".join(c.ljust(widths[c]) for c in cols))
+    for r in rows:
+        print("  ".join(str(r.get(c, ""))[:60].ljust(widths[c]) for c in cols))
+
+
+def cmd_init(cfg, args):
+    store = _store(cfg)
+    sha = store.record_config(cfg.raw_files())
+    store.audit("user", "init")
+    print(f"data dir: {cfg.data_dir}\ndatabase: {cfg.db_path} (schema v{store.schema_version()})\n"
+          f"config:   {sha[:12]}\nmode:     {cfg.mode}")
+    print("\nNext: `orchestra secrets set deepseek`, then `orchestra health --online`.")
+
+
+def cmd_health(cfg, args):
+    checks = health.run(cfg, online=args.online)
+    if args.json:
+        print(json.dumps(checks, indent=2))
+    else:
+        for c in checks:
+            print(f"[{c['status'].upper():4}] {c['check']:20} {c['detail']}")
+    return 0 if health.healthy(checks) else 1
+
+
+def cmd_mode(cfg, args):
+    if not args.mode:
+        print(cfg.mode)
+        return
+    config.set_mode(args.mode, cfg.root)
+    _store(cfg).audit("user", "mode.set", detail={"from": cfg.mode, "to": args.mode})
+    print(f"mode: {cfg.mode} -> {args.mode}")
+    if args.mode == "api":
+        print("Claude API calls are now billed per token. Check `orchestra secrets status`.")
+
+
+def cmd_secrets(cfg, args):
+    if args.action == "status":
+        for p in secrets.ENV_VARS:
+            print(f"{p:10} {secrets.lookup(p)[1] or 'missing'}")
+        return
+    print(f"Paste your {args.provider} API key at the prompt (input is hidden). It is saved to the macOS Keychain.")
+    rc = secrets.store_interactive(args.provider)
+    if rc == 0:
+        _store(cfg).audit("user", "secret.set", args.provider)  # the key itself is never logged
+        print("saved.")
+    return rc
+
+
+def cmd_mcp(cfg, args):
+    from orchestra.integrations import claude_desktop_mcp
+    claude_desktop_mcp.serve()
+
+
+def cmd_mcp_config(cfg, args):
+    entry = {"command": str(Path(sys.prefix) / "bin" / "orchestra"), "args": ["mcp"]}
+    if not args.install:
+        print(json.dumps({"mcpServers": {health.MCP_NAME: entry}}, indent=2))
+        print(f"\nAdd this to {health.CLAUDE_DESKTOP_CONFIG}, or run `orchestra mcp-config --install`.",
+              file=sys.stderr)
+        return
+    path = health.CLAUDE_DESKTOP_CONFIG
+    data = json.loads(path.read_text()) if path.exists() else {}
+    if path.exists():
+        backup = path.with_name(f"{path.name}.bak-{time.strftime('%Y%m%d-%H%M%S')}")
+        shutil.copy2(path, backup)
+        print(f"backup: {backup}")
+    data.setdefault("mcpServers", {})[health.MCP_NAME] = entry
+    path.write_text(json.dumps(data, indent=2) + "\n")
+    _store(cfg).audit("user", "mcp.install", str(path), entry)
+    print(f"registered `{health.MCP_NAME}` in {path}. Quit and reopen Claude Desktop to load it.")
+
+
+def cmd_ask(cfg, args):
+    store = _store(cfg)
+    if args.provider == "claude":
+        from orchestra.integrations import claude_api
+        r = claude_api.complete(cfg, store, args.prompt, purpose="ask", project_id=args.project)
+    else:
+        from orchestra.integrations import deepseek_api
+        r = deepseek_api.complete(cfg, store, system="You are a precise, concise assistant.",
+                                  prompt=args.prompt, purpose="ask", project_id=args.project)
+    print(r.text)
+    print(f"\n[{r.model} | stop={r.stop_reason} | in={r.input_tokens} cached={r.cache_read_tokens} "
+          f"out={r.output_tokens} | est. ${r.cost_usd}]", file=sys.stderr)
+
+
+def cmd_work(cfg, args):
+    from orchestra.orchestrator import Orchestrator
+    store = _store(cfg)
+    print(f"{store.active_count()} tasks waiting or running; working until none are left (Ctrl-C to stop)...")
+    Orchestrator().run_until_idle()
+    print("idle.")
+
+
+def cmd_run(cfg, args):
+    from orchestra import conductor
+    result = conductor.run(cfg, _store(cfg), args.project, args.goal, progress=lambda m: print(m, file=sys.stderr))
+    print(f"{result['plan_id']}: {result['status_counts']}\nreport: {result['report_path']}")
+
+
+def cmd_plan(cfg, args):
+    from orchestra import planner
+    store = _store(cfg)
+    if args.id.startswith("PRJ-"):
+        _table(store.list_plans(args.id), ["id", "goal", "tasks", "completed", "active", "created_at"])
+        return
+    view = planner.view(store.get_plan(args.id), results=False)
+    print(f"{view['plan_id']}  settled={view['settled']}  {view['status_counts']}\ngoal: {view['goal']}\n")
+    _table(view["tasks"], ["task_key", "id", "status", "attempts", "depends_on", "error"])
+
+
+def cmd_cancel(cfg, args):
+    from orchestra import planner
+    print(json.dumps(planner.cancel(_store(cfg), args.plan_id, actor="user"), indent=2))
+
+
+def cmd_projects(cfg, args):
+    _table(_store(cfg).list_projects(), ["id", "name", "status", "created_at"])
+
+
+def cmd_tasks(cfg, args):
+    _table(_store(cfg).list_tasks(args.project, args.status),
+           ["id", "title", "status", "attempts", "assigned_to", "error"])
+
+
+def cmd_logs(cfg, args):
+    store = _store(cfg)
+    print("== audit log ==")
+    _table(store.recent("audit_log", args.n), ["ts", "actor", "action", "target", "detail"])
+    print("\n== cloud calls ==")
+    _table(store.recent("api_calls", args.n),
+           ["ts", "provider", "model", "purpose", "status", "sent_bytes", "input_tokens",
+            "output_tokens", "cost_usd", "latency_ms", "error"])
+
+
+def cmd_usage(cfg, args):
+    _table(_store(cfg).usage_summary(args.project),
+           ["provider", "model", "calls", "errors", "unfinished", "input_tokens", "output_tokens",
+            "cache_read_tokens", "cost_usd"])
+    print("\nCosts are estimates at peak rates from config/models.yaml. 'unfinished' calls are in flight\n"
+          "or were cut off by a crash; their cost is unknown and not in cost_usd.")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="orchestra", description="AI Orchestra runtime")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("init", help="create the data directory and database").set_defaults(fn=cmd_init)
+
+    s = sub.add_parser("health", help="check the runtime")
+    s.add_argument("--online", action="store_true", help="also ping providers (free endpoints)")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_health)
+
+    s = sub.add_parser("mode", help="show or set the conductor mode")
+    s.add_argument("mode", nargs="?", choices=config.MODES)
+    s.set_defaults(fn=cmd_mode)
+
+    s = sub.add_parser("secrets", help="manage API keys in the macOS Keychain")
+    s.add_argument("action", choices=["set", "status"])
+    s.add_argument("provider", nargs="?", choices=list(secrets.ENV_VARS))
+    s.set_defaults(fn=cmd_secrets)
+
+    sub.add_parser("mcp", help="run the MCP server on stdio (Claude Desktop starts this)").set_defaults(fn=cmd_mcp)
+
+    s = sub.add_parser("mcp-config", help="print or install the Claude Desktop MCP entry")
+    s.add_argument("--install", action="store_true", help="add the entry to Claude Desktop's config (makes a backup)")
+    s.set_defaults(fn=cmd_mcp_config)
+
+    s = sub.add_parser("ask", help="send one prompt to a provider (billed; logged)")
+    s.add_argument("prompt")
+    s.add_argument("--provider", choices=["deepseek", "claude"], default="deepseek")
+    s.add_argument("--project", help="file the cost under this project id")
+    s.set_defaults(fn=cmd_ask)
+
+    sub.add_parser("work", help="run queued tasks until none are left").set_defaults(fn=cmd_work)
+
+    s = sub.add_parser("run", help="api mode: Claude plans, workers run, Claude writes the report (billed)")
+    s.add_argument("goal")
+    s.add_argument("--project", required=True, help="project id (see `orchestra projects`)")
+    s.set_defaults(fn=cmd_run)
+
+    s = sub.add_parser("plan", help="show a plan (PLAN-...) or list a project's plans (PRJ-...)")
+    s.add_argument("id")
+    s.set_defaults(fn=cmd_plan)
+
+    s = sub.add_parser("cancel", help="cancel a plan's tasks that have not started")
+    s.add_argument("plan_id")
+    s.set_defaults(fn=cmd_cancel)
+
+    sub.add_parser("projects", help="list projects").set_defaults(fn=cmd_projects)
+    s = sub.add_parser("tasks", help="list tasks")
+    s.add_argument("project", nargs="?")
+    s.add_argument("--status")
+    s.set_defaults(fn=cmd_tasks)
+
+    s = sub.add_parser("logs", help="recent audit entries and cloud calls")
+    s.add_argument("-n", type=int, default=20)
+    s.set_defaults(fn=cmd_logs)
+
+    s = sub.add_parser("usage", help="token and cost totals per model")
+    s.add_argument("--project")
+    s.set_defaults(fn=cmd_usage)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.cmd == "secrets" and args.action == "set" and not args.provider:
+        print("error: name a provider: orchestra secrets set deepseek|anthropic", file=sys.stderr)
+        return 2
+    try:
+        cfg = config.load()
+        _setup_logging(cfg)
+        return args.fn(cfg, args) or 0
+    except (config.ConfigError, ModeError, ProviderError, ValueError, NotFound, InvalidTransition) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

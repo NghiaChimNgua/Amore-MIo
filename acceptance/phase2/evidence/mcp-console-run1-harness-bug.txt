@@ -1,0 +1,41 @@
+MCP server starting (mode=desktop, db=/Users/nghianguyen/Library/Application Support/Claude/scratch-workspaces/66660058-fdc3-4326-8960-6af302b4a8b4/a84233cf-4b98-4fe4-b0c9-d6f73485c636/scratch-2026-12-12-0ee1cd/acceptance/phase2/roots/mcp-235439/storage/orchestra.db)
+Tool 'create_project' failed: "Error executing tool create_project: a project named 'Acceptance' already exists"
+HTTP Request: POST https://api.deepseek.com/chat/completions "HTTP/1.1 200 OK"
+HTTP Request: POST https://api.deepseek.com/chat/completions "HTTP/1.1 200 OK"
+HTTP Request: POST https://api.deepseek.com/chat/completions "HTTP/1.1 200 OK"
+Tool 'get_task' failed: 'Error executing tool get_task: task TASK-nope not found'
+Tool 'get_plan' failed: 'Error executing tool get_plan: plan PLAN-nope not found'
+Tool 'submit_plan' failed: 'Error executing tool submit_plan: dependency cycle: a -> b -> a'
+HTTP Request: POST https://api.deepseek.com/chat/completions "HTTP/1.1 200 OK"
+MCP server starting (mode=desktop, db=/Users/nghianguyen/Library/Application Support/Claude/scratch-workspaces/66660058-fdc3-4326-8960-6af302b4a8b4/a84233cf-4b98-4fe4-b0c9-d6f73485c636/scratch-2026-12-12-0ee1cd/acceptance/phase2/roots/mcp-235439/storage/orchestra.db)
+recovered TASK-c7e719e8 (worker process Nghias-MacBook-Air.local:867 exited)
+HTTP Request: POST https://api.deepseek.com/chat/completions "HTTP/1.1 200 OK"
+MCP server starting (mode=api, db=/Users/nghianguyen/Library/Application Support/Claude/scratch-workspaces/66660058-fdc3-4326-8960-6af302b4a8b4/a84233cf-4b98-4fe4-b0c9-d6f73485c636/scratch-2026-12-12-0ee1cd/acceptance/phase2/roots/mcp-235439/storage/orchestra.db)
+Tool 'submit_plan' failed: 'Error executing tool submit_plan: Runtime is in api mode, so the API conductor owns planning. Run `orchestra mode desktop` to conduct from Claude Desktop.'
+Tool 'delegate_task' failed: 'Error executing tool delegate_task: Runtime is in api mode, so the API conductor owns planning. Run `orchestra mode desktop` to conduct from Claude Desktop.'
+PASS 9 tools listed 
+PASS every tool has a description and input schema 
+PASS orchestra_status reports desktop mode 
+PASS create_project 
+PASS duplicate project refused 
+PASS list_projects shows it 
+PASS submit_plan returns at once (< 2 s) with tasks PENDING 
+PASS get_plan waits until settled; both COMPLETED 
+FAIL m2 received m1's result ['saw: result of earlier', 'saw: result of m1']
+PASS get_plan wait_s=0 returns at once 
+PASS delegate_task returns a settled COMPLETED one-task plan 
+PASS get_task returns the full record 
+PASS get_task unknown id is an error 
+PASS get_plan unknown id is an error 
+PASS cyclic plan refused 
+PASS cancel_plan cancels the waiting task, reports the running one 
+PASS after cancel: l1 finished COMPLETED, l2 CANCELLED 
+PASS get_plan wait is capped at 45 s 
+PASS list_plans shows all 4 plans 
+PASS after server exit z1 is left RUNNING with the dead server as owner 
+PASS restarted server resumed z1 and completed it on attempt 2 
+PASS audit trail records the lost worker 
+PASS api mode: submit_plan refused 
+PASS api mode: delegate_task refused 
+
+23 PASS, 1 FAIL

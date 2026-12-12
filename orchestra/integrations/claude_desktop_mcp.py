@@ -1,0 +1,157 @@
+"""MCP server that Claude Desktop launches over stdio (desktop mode).
+
+Claude Desktop stays the conductor: it plans and synthesises, and calls these
+tools to persist projects and to hand plans of tasks to DeepSeek workers. The
+server also runs the worker pool in the background, so work continues between
+tool calls and resumes after a restart. It exposes no file, shell or delete
+operations.
+"""
+
+from __future__ import annotations
+
+import logging
+
+from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from pydantic import BaseModel, Field
+
+from orchestra import config, health, planner
+from orchestra.database import InvalidTransition, NotFound, Store
+from orchestra.orchestrator import Orchestrator
+
+log = logging.getLogger(__name__)
+MAX_WAIT_S = 45  # stay below MCP clients' usual per-call timeout; call get_plan again to keep waiting
+
+INSTRUCTIONS = """AI Orchestra runtime. You are the conductor; DeepSeek workers execute the tasks you plan.
+- Delegate only well-scoped subtasks that benefit from extra compute. Do trivial work yourself.
+- Workers have no web or file access. Put the source material a task needs in its `context`; it is sent to DeepSeek's cloud API.
+- Use submit_plan for several tasks. Independent tasks run in parallel; `depends_on` makes a task wait for, and receive, the results of the tasks it names.
+- Tools return quickly. get_plan waits up to 45 s per call; call it again until `settled` is true.
+- Worker results are self-reported: confidence is not calibrated, and evidence marked "model knowledge" is unverified until you check it.
+- COMPLETED means the output passed the runtime's checks. FAILED (retries used up) and BLOCKED tasks carry an error.
+- Every project, plan, task, result and cost is stored locally and survives restarts and mode switches."""
+
+server = MCPServer("ai-orchestra", instructions=INSTRUCTIONS, version="0.2.0")
+_orchestrator: Orchestrator | None = None
+
+
+class PlanTask(BaseModel):
+    key: str = Field(description="Short label, unique within the plan, e.g. 'refining-capacity'")
+    title: str
+    instructions: str = Field(description="Self-contained instructions. The worker sees only these, "
+                                          "the context, and results of the tasks in depends_on.")
+    context: str = Field("", description="Source material to analyse (treated as untrusted data; sent to DeepSeek)")
+    depends_on: list[str] = Field(default_factory=list, description="Keys of tasks whose results this task needs")
+
+
+def _ctx() -> tuple[config.Config, Store]:
+    cfg = config.load()  # re-read each call: a mode switch applies without restarting Claude Desktop
+    return cfg, Store(cfg.db_path)
+
+
+def _submit(project_id: str, goal: str, tasks: list[dict], idempotency_key: str | None) -> dict:
+    cfg, store = _ctx()
+    if cfg.mode != "desktop":
+        raise ToolError("Runtime is in api mode, so the API conductor owns planning. "
+                        "Run `orchestra mode desktop` to conduct from Claude Desktop.")
+    try:
+        plan = planner.submit(cfg, store, project_id, goal, tasks, idempotency_key=idempotency_key,
+                              actor="conductor:desktop")
+    except (NotFound, ValueError) as e:
+        raise ToolError(str(e)) from e
+    if _orchestrator:
+        _orchestrator.wake()
+    return plan
+
+
+def _wait(plan_id: str, wait_s: float) -> dict:
+    try:
+        return planner.wait(_ctx()[1], plan_id, min(max(wait_s, 0), MAX_WAIT_S))
+    except NotFound as e:
+        raise ToolError(str(e)) from e
+
+
+@server.tool(structured_output=False)  # JSON text: what Claude Desktop reads
+def orchestra_status() -> dict:
+    """Runtime health, mode, and token/cost totals per model."""
+    cfg, store = _ctx()
+    return {"mode": cfg.mode, "checks": health.run(cfg), "usage": store.usage_summary()}
+
+
+@server.tool(structured_output=False)
+def create_project(name: str, description: str = "") -> dict:
+    """Create a persistent project. Plans, tasks, results and costs are filed under it."""
+    try:
+        return _ctx()[1].create_project(name, description, actor="conductor:desktop")
+    except ValueError as e:
+        raise ToolError(str(e)) from e
+
+
+@server.tool(structured_output=False)
+def list_projects() -> dict:
+    """List all projects, newest first."""
+    return {"projects": _ctx()[1].list_projects()}
+
+
+@server.tool(structured_output=False)
+def list_plans(project_id: str) -> dict:
+    """A project's plans with task counts, newest first."""
+    return {"plans": _ctx()[1].list_plans(project_id)}
+
+
+@server.tool(structured_output=False)
+def submit_plan(project_id: str, goal: str, tasks: list[PlanTask], idempotency_key: str | None = None) -> dict:
+    """Queue a plan of up to 12 tasks for DeepSeek workers and return at once. Ready tasks run in
+    parallel (3 at a time); a task with depends_on starts when those tasks are COMPLETED and gets
+    their results. Follow up with get_plan. Reusing an idempotency_key returns the earlier plan
+    if the request is identical."""
+    return _submit(project_id, goal, [t.model_dump() for t in tasks], idempotency_key)
+
+
+@server.tool(structured_output=False)
+def get_plan(plan_id: str, wait_s: float = MAX_WAIT_S) -> dict:
+    """A plan's state and the full results of finished tasks. Waits up to wait_s seconds
+    (max 45) for the plan to settle; wait_s=0 returns at once."""
+    return _wait(plan_id, wait_s)
+
+
+@server.tool(structured_output=False)
+def delegate_task(project_id: str, title: str, instructions: str, context: str = "",
+                  idempotency_key: str | None = None) -> dict:
+    """Run one task on a DeepSeek worker. Waits up to 45 s for the result; if the plan is not
+    settled by then, call get_plan with the returned plan_id."""
+    plan = _submit(project_id, title, [{"key": "task", "title": title, "instructions": instructions,
+                                        "context": context}], idempotency_key)
+    return _wait(plan["plan_id"], MAX_WAIT_S)
+
+
+@server.tool(structured_output=False)
+def cancel_plan(plan_id: str) -> dict:
+    """Cancel a plan's tasks that have not started. Running tasks finish and keep their results."""
+    try:
+        return planner.cancel(_ctx()[1], plan_id, actor="conductor:desktop")
+    except (NotFound, InvalidTransition) as e:
+        raise ToolError(str(e)) from e
+
+
+@server.tool(structured_output=False)
+def get_task(task_id: str) -> dict:
+    """Full record of one task, including the worker's structured result."""
+    try:
+        return _ctx()[1].get_task(task_id)
+    except NotFound as e:
+        raise ToolError(str(e)) from e
+
+
+def serve() -> None:
+    global _orchestrator
+    cfg, store = _ctx()
+    store.record_config(cfg.raw_files())
+    store.audit("runtime", "mcp.start", detail={"mode": cfg.mode})
+    log.info("MCP server starting (mode=%s, db=%s)", cfg.mode, cfg.db_path)
+    _orchestrator = Orchestrator()
+    _orchestrator.start_background()  # also resumes tasks left over from an earlier run
+    try:
+        server.run("stdio")
+    finally:
+        _orchestrator.stop()

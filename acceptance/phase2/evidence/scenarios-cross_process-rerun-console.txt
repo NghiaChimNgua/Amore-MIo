@@ -1,0 +1,13 @@
+--- s_cross_process
+PASS [cross-process] two OS processes shared the queue
+PASS [cross-process] global limit held: exactly 3 at once across both, not 4
+PASS [cross-process] each task ran exactly once, all COMPLETED
+PASS [cross_process/consistency] one api_calls row per simulated HTTP call
+PASS [cross_process/consistency] api_calls error rows match HTTP failures
+PASS [cross_process/consistency] every ok call's cost equals tokens x configured price
+PASS [cross_process/consistency] stored result of each COMPLETED task equals what the worker returned
+PASS [cross_process/consistency] `orchestra plan` (new process) shows the same statuses as SQLite
+PASS [cross_process/consistency] `orchestra usage` call and error counts equal SQLite
+PASS [cross_process/consistency] database integrity check
+
+10 PASS, 0 FAIL

@@ -1,0 +1,27 @@
+$ orchestra ask --provider claude "hi"   (desktop mode)
+error: Claude API calls are off in desktop mode: Claude Desktop is the conductor. Switch with `orchestra mode api`.
+exit=1
+
+$ ORCHESTRA_MODE=api orchestra init
+mode:     api
+
+Next: `orchestra secrets set deepseek`, then `orchestra health --online`.
+
+$ ORCHESTRA_MODE=api orchestra run "test goal" --project PRJ-899cecdb   (no Anthropic credential anywhere)
+planning with Claude...
+error: No Anthropic credential found. Run `orchestra secrets set anthropic`, or sign in with `ant auth login`.
+exit=1
+
+== effect in SQLite ==
+plans  tasks
+-----  -----
+0      0    
+provider   model            mode  purpose  status  error                                                                                                                 
+---------  ---------------  ----  -------  ------  ----------------------------------------------------------------------------------------------------------------------
+anthropic  claude-opus-5-5  api   plan     error   ProviderError: No Anthropic credential found. Run `orchestra secrets set anthropic`, or sign in with `ant auth login`.
+
+$ ORCHESTRA_MODE=api orchestra health --online
+[OK  ] mode                 api
+[OK  ] database             <project>/acceptance/phase2/roots/apimode-fix-001304/storage/orchestra.db (schema v3)
+[WARN] anthropic key        not in Keychain/env; the SDK will try an `ant auth login` profile
+[FAIL] anthropic online     ProviderError: No Anthropic credential found. Run `orchestra secrets set anthropic`, or sign in with `ant auth login`.

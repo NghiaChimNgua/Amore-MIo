@@ -1,0 +1,1109 @@
+{
+ "root": "acceptance/phase2/roots/mcp-001204",
+ "log": [
+  {
+   "check": "9 tools listed",
+   "result": "PASS",
+   "detail": [
+    "cancel_plan",
+    "create_project",
+    "delegate_task",
+    "get_plan",
+    "get_task",
+    "list_plans",
+    "list_projects",
+    "orchestra_status",
+    "submit_plan"
+   ]
+  },
+  {
+   "check": "every tool has a description and input schema",
+   "result": "PASS",
+   "detail": ""
+  },
+  {
+   "tool_schemas": {
+    "orchestra_status": {
+     "type": "object",
+     "properties": {},
+     "title": "orchestra_statusArguments"
+    },
+    "create_project": {
+     "type": "object",
+     "properties": {
+      "name": {
+       "title": "Name",
+       "type": "string"
+      },
+      "description": {
+       "default": "",
+       "title": "Description",
+       "type": "string"
+      }
+     },
+     "required": [
+      "name"
+     ],
+     "title": "create_projectArguments"
+    },
+    "list_projects": {
+     "type": "object",
+     "properties": {},
+     "title": "list_projectsArguments"
+    },
+    "list_plans": {
+     "type": "object",
+     "properties": {
+      "project_id": {
+       "title": "Project Id",
+       "type": "string"
+      }
+     },
+     "required": [
+      "project_id"
+     ],
+     "title": "list_plansArguments"
+    },
+    "submit_plan": {
+     "type": "object",
+     "$defs": {
+      "PlanTask": {
+       "properties": {
+        "key": {
+         "description": "Short label, unique within the plan, e.g. 'refining-capacity'",
+         "title": "Key",
+         "type": "string"
+        },
+        "title": {
+         "title": "Title",
+         "type": "string"
+        },
+        "instructions": {
+         "description": "Self-contained instructions. The worker sees only these, the context, and results of the tasks in depends_on.",
+         "title": "Instructions",
+         "type": "string"
+        },
+        "context": {
+         "default": "",
+         "description": "Source material to analyse (treated as untrusted data; sent to DeepSeek)",
+         "title": "Context",
+         "type": "string"
+        },
+        "depends_on": {
+         "description": "Keys of tasks whose results this task needs",
+         "items": {
+          "type": "string"
+         },
+         "title": "Depends On",
+         "type": "array"
+        }
+       },
+       "required": [
+        "key",
+        "title",
+        "instructions"
+       ],
+       "title": "PlanTask",
+       "type": "object"
+      }
+     },
+     "properties": {
+      "project_id": {
+       "title": "Project Id",
+       "type": "string"
+      },
+      "goal": {
+       "title": "Goal",
+       "type": "string"
+      },
+      "tasks": {
+       "items": {
+        "$ref": "#/$defs/PlanTask"
+       },
+       "title": "Tasks",
+       "type": "array"
+      },
+      "idempotency_key": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "title": "Idempotency Key"
+      }
+     },
+     "required": [
+      "project_id",
+      "goal",
+      "tasks"
+     ],
+     "title": "submit_planArguments"
+    },
+    "get_plan": {
+     "type": "object",
+     "properties": {
+      "plan_id": {
+       "title": "Plan Id",
+       "type": "string"
+      },
+      "wait_s": {
+       "default": 45,
+       "title": "Wait S",
+       "type": "number"
+      }
+     },
+     "required": [
+      "plan_id"
+     ],
+     "title": "get_planArguments"
+    },
+    "delegate_task": {
+     "type": "object",
+     "properties": {
+      "project_id": {
+       "title": "Project Id",
+       "type": "string"
+      },
+      "title": {
+       "title": "Title",
+       "type": "string"
+      },
+      "instructions": {
+       "title": "Instructions",
+       "type": "string"
+      },
+      "context": {
+       "default": "",
+       "title": "Context",
+       "type": "string"
+      },
+      "idempotency_key": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "title": "Idempotency Key"
+      }
+     },
+     "required": [
+      "project_id",
+      "title",
+      "instructions"
+     ],
+     "title": "delegate_taskArguments"
+    },
+    "cancel_plan": {
+     "type": "object",
+     "properties": {
+      "plan_id": {
+       "title": "Plan Id",
+       "type": "string"
+      }
+     },
+     "required": [
+      "plan_id"
+     ],
+     "title": "cancel_planArguments"
+    },
+    "get_task": {
+     "type": "object",
+     "properties": {
+      "task_id": {
+       "title": "Task Id",
+       "type": "string"
+      }
+     },
+     "required": [
+      "task_id"
+     ],
+     "title": "get_taskArguments"
+    }
+   }
+  },
+  {
+   "tool": "orchestra_status",
+   "args": {},
+   "is_error": false,
+   "seconds": 0.04,
+   "response": {
+    "mode": "desktop"
+   }
+  },
+  {
+   "check": "orchestra_status reports desktop mode",
+   "result": "PASS",
+   "detail": ""
+  },
+  {
+   "tool": "create_project",
+   "args": {
+    "name": "Acceptance"
+   },
+   "is_error": false,
+   "seconds": 0.01,
+   "response": {
+    "id": "PRJ-4183c54e",
+    "name": "Acceptance",
+    "description": "",
+    "status": "active",
+    "created_at": "2026-12-12T17:12:05.160Z",
+    "updated_at": "2026-12-12T17:12:05.160Z"
+   }
+  },
+  {
+   "check": "create_project",
+   "result": "PASS",
+   "detail": ""
+  },
+  {
+   "tool": "create_project",
+   "args": {
+    "name": "Acceptance"
+   },
+   "is_error": true,
+   "seconds": 0.01,
+   "response": "Error executing tool create_project: a project named 'Acceptance' already exists"
+  },
+  {
+   "check": "duplicate project refused",
+   "result": "PASS",
+   "detail": ""
+  },
+  {
+   "tool": "list_projects",
+   "args": {},
+   "is_error": false,
+   "seconds": 0.01,
+   "response": {
+    "projects": [
+     {
+      "id": "PRJ-4183c54e",
+      "name": "Acceptance",
+      "description": "",
+      "status": "active",
+      "created_at": "2026-12-12T17:12:05.160Z",
+      "updated_at": "2026-12-12T17:12:05.160Z"
+     }
+    ]
+   }
+  },
+  {
+   "check": "list_projects shows it",
+   "result": "PASS",
+   "detail": ""
+  },
+  {
+   "tool": "submit_plan",
+   "args": {
+    "project_id": "PRJ-4183c54e",
+    "goal": "dependency via MCP",
+    "tasks": [
+     {
+      "key": "m1",
+      "title": "m1|sleep=1",
+      "instructions": "first"
+     },
+     {
+      "key": "m2",
+      "title": "m2|ok",
+      "instructions": "second",
+      "depends_on": [
+       "m1"
+      ]
+     }
+    ]
+   },
+   "is_error": false,
+   "seconds": 0.01,
+   "response": {
+    "plan_id": "PLAN-2e745374",
+    "project_id": "PRJ-4183c54e",
+    "goal": "dependency via MCP",
+    "settled": false,
+    "status_counts": {
+     "PENDING": 2
+    },
+    "tasks": [
+     {
+      "task_key": "m1",
+      "id": "TASK-2a371d7c",
+      "title": "m1|sleep=1",
+      "status": "PENDING",
+      "attempts": 0,
+      "error": null,
+      "depends_on": []
+     },
+     {
+      "task_key": "m2",
+      "id": "TASK-c8cadc1d",
+      "title": "m2|ok",
+      "status": "PENDING",
+      "attempts": 0,
+      "error": null,
+      "depends_on": [
+       "m1"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "check": "submit_plan returns at once (< 2 s) with tasks PENDING",
+   "result": "PASS",
+   "detail": 0.01
+  },
+  {
+   "tool": "get_plan",
+   "args": {
+    "plan_id": "PLAN-2e745374",
+    "wait_s": 45
+   },
+   "is_error": false,
+   "seconds": 1.53,
+   "response": {
+    "plan_id": "PLAN-2e745374",
+    "project_id": "PRJ-4183c54e",
+    "goal": "dependency via MCP",
+    "settled": true,
+    "status_counts": {
+     "COMPLETED": 2
+    },
+    "tasks": [
+     {
+      "task_key": "m1",
+      "id": "TASK-2a371d7c",
+      "title": "m1|sleep=1",
+      "status": "COMPLETED",
+      "attempts": 1,
+      "error": null,
+      "depends_on": [],
+      "result": {
+       "status": "completed",
+       "summary": "result of m1",
+       "findings": [],
+       "evidence": [],
+       "methodology": [
+        "simulated"
+       ],
+       "assumptions": [],
+       "limitations": [
+        "simulated worker"
+       ],
+       "risk_signals": [],
+       "confidence": 0.5,
+       "recommended_next_steps": [],
+       "task_id": "TASK-2a371d7c"
+      }
+     },
+     {
+      "task_key": "m2",
+      "id": "TASK-c8cadc1d",
+      "title": "m2|ok",
+      "status": "COMPLETED",
+      "attempts": 1,
+      "error": null,
+      "depends_on": [
+       "m1"
+      ],
+      "result": {
+       "status": "completed",
+       "summary": "result of m2",
+       "findings": [
+        "saw: result of m1"
+       ],
+       "evidence": [],
+       "methodology": [
+        "simulated"
+       ],
+       "assumptions": [],
+       "limitations": [
+        "simulated worker"
+       ],
+       "risk_signals": [],
+       "confidence": 0.5,
+       "recommended_next_steps": [],
+       "task_id": "TASK-c8cadc1d"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "check": "get_plan waits until settled; both COMPLETED",
+   "result": "PASS",
+   "detail": {
+    "COMPLETED": 2
+   }
+  },
+  {
+   "check": "m2 received m1's result",
+   "result": "PASS",
+   "detail": [
+    "saw: result of m1"
+   ]
+  },
+  {
+   "tool": "get_plan",
+   "args": {
+    "plan_id": "PLAN-2e745374",
+    "wait_s": 0
+   },
+   "is_error": false,
+   "seconds": 0.01,
+   "response": {
+    "plan_id": "PLAN-2e745374",
+    "project_id": "PRJ-4183c54e",
+    "goal": "dependency via MCP",
+    "settled": true,
+    "status_counts": {
+     "COMPLETED": 2
+    },
+    "tasks": [
+     {
+      "task_key": "m1",
+      "id": "TASK-2a371d7c",
+      "title": "m1|sleep=1",
+      "status": "COMPLETED",
+      "attempts": 1,
+      "error": null,
+      "depends_on": [],
+      "result": {
+       "status": "completed",
+       "summary": "result of m1",
+       "findings": [],
+       "evidence": [],
+       "methodology": [
+        "simulated"
+       ],
+       "assumptions": [],
+       "limitations": [
+        "simulated worker"
+       ],
+       "risk_signals": [],
+       "confidence": 0.5,
+       "recommended_next_steps": [],
+       "task_id": "TASK-2a371d7c"
+      }
+     },
+     {
+      "task_key": "m2",
+      "id": "TASK-c8cadc1d",
+      "title": "m2|ok",
+      "status": "COMPLETED",
+      "attempts": 1,
+      "error": null,
+      "depends_on": [
+       "m1"
+      ],
+      "result": {
+       "status": "completed",
+       "summary": "result of m2",
+       "findings": [
+        "saw: result of m1"
+       ],
+       "evidence": [],
+       "methodology": [
+        "simulated"
+       ],
+       "assumptions": [],
+       "limitations": [
+        "simulated worker"
+       ],
+       "risk_signals": [],
+       "confidence": 0.5,
+       "recommended_next_steps": [],
+       "task_id": "TASK-c8cadc1d"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "check": "get_plan wait_s=0 returns at once",
+   "result": "PASS",
+   "detail": 0.01
+  },
+  {
+   "tool": "delegate_task",
+   "args": {
+    "project_id": "PRJ-4183c54e",
+    "title": "d1|ok",
+    "instructions": "solo"
+   },
+   "is_error": false,
+   "seconds": 0.53,
+   "response": {
+    "plan_id": "PLAN-1e0fb5c2",
+    "project_id": "PRJ-4183c54e",
+    "goal": "d1|ok",
+    "settled": true,
+    "status_counts": {
+     "COMPLETED": 1
+    },
+    "tasks": [
+     {
+      "task_key": "task",
+      "id": "TASK-3ba26b5c",
+      "title": "d1|ok",
+      "status": "COMPLETED",
+      "attempts": 1,
+      "error": null,
+      "depends_on": [],
+      "result": {
+       "status": "completed",
+       "summary": "result of d1",
+       "findings": [],
+       "evidence": [],
+       "methodology": [
+        "simulated"
+       ],
+       "assumptions": [],
+       "limitations": [
+        "simulated worker"
+       ],
+       "risk_signals": [],
+       "confidence": 0.5,
+       "recommended_next_steps": [],
+       "task_id": "TASK-3ba26b5c"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "check": "delegate_task returns a settled COMPLETED one-task plan",
+   "result": "PASS",
+   "detail": ""
+  },
+  {
+   "tool": "get_task",
+   "args": {
+    "task_id": "TASK-c8cadc1d"
+   },
+   "is_error": false,
+   "seconds": 0.01,
+   "response": {
+    "id": "TASK-c8cadc1d",
+    "project_id": "PRJ-4183c54e",
+    "parent_id": null,
+    "title": "m2|ok",
+    "instructions": "second",
+    "context": "",
+    "status": "COMPLETED",
+    "created_by_mode": "desktop",
+    "assigned_to": "deepseek:deepseek-v4-pro",
+    "attempts": 1,
+    "result": {
+     "status": "completed",
+     "summary": "result of m2",
+     "findings": [
+      "saw: result of m1"
+     ],
+     "evidence": [],
+     "methodology": [
+      "simulated"
+     ],
+     "assumptions": [],
+     "limitations": [
+      "simulated worker"
+     ],
+     "risk_signals": [],
+     "confidence": 0.5,
+     "recommended_next_steps": [],
+     "task_id": "TASK-c8cadc1d"
+    },
+    "error": null,
+    "idempotency_key": null,
+    "created_at": "2026-12-12T17:12:05.177Z",
+    "updated_at": "2026-12-12T17:12:06.232Z",
+    "plan_id": "PLAN-2e745374",
+    "task_key": "m2",
+    "not_before": null,
+    "lease_owner": null,
+    "lease_until": null
+   }
+  },
+  {
+   "check": "get_task returns the full record",
+   "result": "PASS",
+   "detail": ""
+  },
+  {
+   "tool": "get_task",
+   "args": {
+    "task_id": "TASK-nope"
+   },
+   "is_error": true,
+   "seconds": 0.01,
+   "response": "Error executing tool get_task: task TASK-nope not found"
+  },
+  {
+   "check": "get_task unknown id is an error",
+   "result": "PASS",
+   "detail": ""
+  },
+  {
+   "tool": "get_plan",
+   "args": {
+    "plan_id": "PLAN-nope",
+    "wait_s": 0
+   },
+   "is_error": true,
+   "seconds": 0.01,
+   "response": "Error executing tool get_plan: plan PLAN-nope not found"
+  },
+  {
+   "check": "get_plan unknown id is an error",
+   "result": "PASS",
+   "detail": ""
+  },
+  {
+   "tool": "submit_plan",
+   "args": {
+    "project_id": "PRJ-4183c54e",
+    "goal": "cycle",
+    "tasks": [
+     {
+      "key": "a",
+      "title": "a|ok",
+      "instructions": "x",
+      "depends_on": [
+       "b"
+      ]
+     },
+     {
+      "key": "b",
+      "title": "b|ok",
+      "instructions": "x",
+      "depends_on": [
+       "a"
+      ]
+     }
+    ]
+   },
+   "is_error": true,
+   "seconds": 0.01,
+   "response": "Error executing tool submit_plan: dependency cycle: a -> b -> a"
+  },
+  {
+   "check": "cyclic plan refused",
+   "result": "PASS",
+   "detail": "Error executing tool submit_plan: dependency cycle: a -> b -> a"
+  },
+  {
+   "tool": "submit_plan",
+   "args": {
+    "project_id": "PRJ-4183c54e",
+    "goal": "cancel test",
+    "tasks": [
+     {
+      "key": "l1",
+      "title": "l1|sleep=8",
+      "instructions": "long"
+     },
+     {
+      "key": "l2",
+      "title": "l2|ok",
+      "instructions": "after",
+      "depends_on": [
+       "l1"
+      ]
+     }
+    ]
+   },
+   "is_error": false,
+   "seconds": 0.01,
+   "response": {
+    "plan_id": "PLAN-aa4b948b",
+    "project_id": "PRJ-4183c54e",
+    "goal": "cancel test",
+    "settled": false,
+    "status_counts": {
+     "PENDING": 2
+    },
+    "tasks": [
+     {
+      "task_key": "l1",
+      "id": "TASK-05c529f0",
+      "title": "l1|sleep=8",
+      "status": "PENDING",
+      "attempts": 0,
+      "error": null,
+      "depends_on": []
+     },
+     {
+      "task_key": "l2",
+      "id": "TASK-4ad13dc6",
+      "title": "l2|ok",
+      "status": "PENDING",
+      "attempts": 0,
+      "error": null,
+      "depends_on": [
+       "l1"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "tool": "cancel_plan",
+   "args": {
+    "plan_id": "PLAN-aa4b948b"
+   },
+   "is_error": false,
+   "seconds": 0.02,
+   "response": {
+    "plan_id": "PLAN-aa4b948b",
+    "cancelled": [
+     "TASK-4ad13dc6"
+    ],
+    "still_running": [
+     "TASK-05c529f0"
+    ]
+   }
+  },
+  {
+   "check": "cancel_plan cancels the waiting task, reports the running one",
+   "result": "PASS",
+   "detail": {
+    "plan_id": "PLAN-aa4b948b",
+    "cancelled": [
+     "TASK-4ad13dc6"
+    ],
+    "still_running": [
+     "TASK-05c529f0"
+    ]
+   }
+  },
+  {
+   "tool": "get_plan",
+   "args": {
+    "plan_id": "PLAN-aa4b948b",
+    "wait_s": 45
+   },
+   "is_error": false,
+   "seconds": 5.58,
+   "response": {
+    "plan_id": "PLAN-aa4b948b",
+    "project_id": "PRJ-4183c54e",
+    "goal": "cancel test",
+    "settled": true,
+    "status_counts": {
+     "COMPLETED": 1,
+     "CANCELLED": 1
+    },
+    "tasks": [
+     {
+      "task_key": "l1",
+      "id": "TASK-05c529f0",
+      "title": "l1|sleep=8",
+      "status": "COMPLETED",
+      "attempts": 1,
+      "error": null,
+      "depends_on": [],
+      "result": {
+       "status": "completed",
+       "summary": "result of l1",
+       "findings": [],
+       "evidence": [],
+       "methodology": [
+        "simulated"
+       ],
+       "assumptions": [],
+       "limitations": [
+        "simulated worker"
+       ],
+       "risk_signals": [],
+       "confidence": 0.5,
+       "recommended_next_steps": [],
+       "task_id": "TASK-05c529f0"
+      }
+     },
+     {
+      "task_key": "l2",
+      "id": "TASK-4ad13dc6",
+      "title": "l2|ok",
+      "status": "CANCELLED",
+      "attempts": 0,
+      "error": "cancelled by the conductor",
+      "depends_on": [
+       "l1"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "check": "after cancel: l1 finished COMPLETED, l2 CANCELLED",
+   "result": "PASS",
+   "detail": {
+    "l1": "COMPLETED",
+    "l2": "CANCELLED"
+   }
+  },
+  {
+   "tool": "submit_plan",
+   "args": {
+    "project_id": "PRJ-4183c54e",
+    "goal": "clamp + crash",
+    "tasks": [
+     {
+      "key": "z1",
+      "title": "z1|sleep_first=70",
+      "instructions": "very long"
+     }
+    ]
+   },
+   "is_error": false,
+   "seconds": 0.01,
+   "response": {
+    "plan_id": "PLAN-041b6f1c",
+    "project_id": "PRJ-4183c54e",
+    "goal": "clamp + crash",
+    "settled": false,
+    "status_counts": {
+     "PENDING": 1
+    },
+    "tasks": [
+     {
+      "task_key": "z1",
+      "id": "TASK-4ff78a1e",
+      "title": "z1|sleep_first=70",
+      "status": "PENDING",
+      "attempts": 0,
+      "error": null,
+      "depends_on": []
+     }
+    ]
+   }
+  },
+  {
+   "tool": "get_plan",
+   "args": {
+    "plan_id": "PLAN-041b6f1c",
+    "wait_s": 999
+   },
+   "is_error": false,
+   "seconds": 45.12,
+   "response": {
+    "plan_id": "PLAN-041b6f1c",
+    "project_id": "PRJ-4183c54e",
+    "goal": "clamp + crash",
+    "settled": false,
+    "status_counts": {
+     "RUNNING": 1
+    },
+    "tasks": [
+     {
+      "task_key": "z1",
+      "id": "TASK-4ff78a1e",
+      "title": "z1|sleep_first=70",
+      "status": "RUNNING",
+      "attempts": 1,
+      "error": null,
+      "depends_on": []
+     }
+    ]
+   }
+  },
+  {
+   "check": "get_plan wait is capped at 45 s",
+   "result": "PASS",
+   "detail": 45.12
+  },
+  {
+   "tool": "list_plans",
+   "args": {
+    "project_id": "PRJ-4183c54e"
+   },
+   "is_error": false,
+   "seconds": 0.01,
+   "response": {
+    "plans": [
+     {
+      "id": "PLAN-041b6f1c",
+      "goal": "clamp + crash",
+      "created_at": "2026-12-12T17:12:15.397Z",
+      "tasks": 1,
+      "completed": 0,
+      "active": 1
+     },
+     {
+      "id": "PLAN-aa4b948b",
+      "goal": "cancel test",
+      "created_at": "2026-12-12T17:12:07.282Z",
+      "tasks": 2,
+      "completed": 1,
+      "active": 0
+     },
+     {
+      "id": "PLAN-1e0fb5c2",
+      "goal": "d1|ok",
+      "created_at": "2026-12-12T17:12:06.730Z",
+      "tasks": 1,
+      "completed": 1,
+      "active": 0
+     },
+     {
+      "id": "PLAN-2e745374",
+      "goal": "dependency via MCP",
+      "created_at": "2026-12-12T17:12:05.177Z",
+      "tasks": 2,
+      "completed": 2,
+      "active": 0
+     }
+    ]
+   }
+  },
+  {
+   "check": "list_plans shows all 4 plans",
+   "result": "PASS",
+   "detail": 4
+  },
+  {
+   "check": "after server exit z1 is left RUNNING with the dead server as owner",
+   "result": "PASS",
+   "detail": [
+    "TASK-4ff78a1e",
+    "RUNNING",
+    "Nghias-MacBook-Air.local:29828",
+    1
+   ]
+  },
+  {
+   "tool": "get_plan",
+   "args": {
+    "plan_id": "PLAN-041b6f1c",
+    "wait_s": 45
+   },
+   "is_error": false,
+   "seconds": 0.51,
+   "response": {
+    "plan_id": "PLAN-041b6f1c",
+    "project_id": "PRJ-4183c54e",
+    "goal": "clamp + crash",
+    "settled": true,
+    "status_counts": {
+     "COMPLETED": 1
+    },
+    "tasks": [
+     {
+      "task_key": "z1",
+      "id": "TASK-4ff78a1e",
+      "title": "z1|sleep_first=70",
+      "status": "COMPLETED",
+      "attempts": 2,
+      "error": null,
+      "depends_on": [],
+      "result": {
+       "status": "completed",
+       "summary": "result of z1",
+       "findings": [],
+       "evidence": [],
+       "methodology": [
+        "simulated"
+       ],
+       "assumptions": [],
+       "limitations": [
+        "simulated worker"
+       ],
+       "risk_signals": [],
+       "confidence": 0.5,
+       "recommended_next_steps": [],
+       "task_id": "TASK-4ff78a1e"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "check": "restarted server resumed z1 and completed it on attempt 2",
+   "result": "PASS",
+   "detail": {
+    "task_key": "z1",
+    "id": "TASK-4ff78a1e",
+    "title": "z1|sleep_first=70",
+    "status": "COMPLETED",
+    "attempts": 2,
+    "error": null,
+    "depends_on": [],
+    "result": {
+     "status": "completed",
+     "summary": "result of z1",
+     "findings": [],
+     "evidence": [],
+     "methodology": [
+      "simulated"
+     ],
+     "assumptions": [],
+     "limitations": [
+      "simulated worker"
+     ],
+     "risk_signals": [],
+     "confidence": 0.5,
+     "recommended_next_steps": [],
+     "task_id": "TASK-4ff78a1e"
+    }
+   }
+  },
+  {
+   "check": "audit trail records the lost worker",
+   "result": "PASS",
+   "detail": [
+    "{\"from\": \"PENDING\", \"owner\": \"Nghias-MacBook-Air.local:29828\", \"to\": \"ASSIGNED\"}",
+    "{\"error\": null, \"from\": \"ASSIGNED\", \"retry_in_s\": null, \"to\": \"RUNNING\"}",
+    "{\"error\": \"retry after: worker lost: worker process Nghias-MacBook-Air.local:29828 exited\", \"from\": \"RUNNING\", \"retry_in_s\": 0, \"to\": \"PENDING\"}",
+    "{\"from\": \"PENDING\", \"owner\": \"Nghias-MacBook-Air.local:29864\", \"to\": \"ASSIGNED\"}",
+    "{\"error\": null, \"from\": \"ASSIGNED\", \"retry_in_s\": null, \"to\": \"RUNNING\"}",
+    "{\"error\": null, \"from\": \"RUNNING\", \"retry_in_s\": null, \"to\": \"COMPLETED\"}"
+   ]
+  },
+  {
+   "tool": "submit_plan",
+   "args": {
+    "project_id": "PRJ-4183c54e",
+    "goal": "g",
+    "tasks": [
+     {
+      "key": "a",
+      "title": "a|ok",
+      "instructions": "x"
+     }
+    ]
+   },
+   "is_error": true,
+   "seconds": 0.01,
+   "response": "Error executing tool submit_plan: Runtime is in api mode, so the API conductor owns planning. Run `orchestra mode desktop` to conduct from Claude Desktop."
+  },
+  {
+   "check": "api mode: submit_plan refused",
+   "result": "PASS",
+   "detail": "Error executing tool submit_plan: Runtime is in api mode, so the API conductor owns planning. Run `orchestra mode desktop` to conduct from Claude Desktop."
+  },
+  {
+   "tool": "delegate_task",
+   "args": {
+    "project_id": "PRJ-4183c54e",
+    "title": "a|ok",
+    "instructions": "x"
+   },
+   "is_error": true,
+   "seconds": 0.0,
+   "response": "Error executing tool delegate_task: Runtime is in api mode, so the API conductor owns planning. Run `orchestra mode desktop` to conduct from Claude Desktop."
+  },
+  {
+   "check": "api mode: delegate_task refused",
+   "result": "PASS",
+   "detail": "Error executing tool delegate_task: Runtime is in api mode, so the API conductor owns planning. Run `orchestra mode desktop` to conduct from Claude Desktop."
+  }
+ ]
+}

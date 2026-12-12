@@ -1,0 +1,91 @@
+--- s_sequential
+PASS [sequential] all COMPLETED on attempt 1
+PASS [sequential] b starts after a ends; c after b ends
+PASS [sequential] b's prompt holds a's result, c's holds b's (not a's)
+PASS [sequential] stored result of b reflects a
+--- s_parallel
+PASS [parallel] 6 independent tasks: at most 3 at once, and 3 did run at once
+PASS [parallel] wall time ~2 waves (4-7 s), not 12 s sequential
+PASS [parallel] all COMPLETED
+--- s_cross_process
+PASS [cross-process] two OS processes shared the queue
+PASS [cross-process] global limit held: exactly 3 at once across both, not 4
+PASS [cross-process] each task ran exactly once, all COMPLETED
+--- s_propagation
+PASS [propagation] f1 FAILED, f2 and f3 BLOCKED, independent f4 COMPLETED
+PASS [propagation] blocked tasks never reached the provider
+PASS [propagation] BLOCKED tasks name the dependency that stopped them
+--- s_cancel
+PASS [cancel] cancel reports 2 cancelled and 2 still running
+PASS [cancel] running tasks finish COMPLETED; dependents CANCELLED
+PASS [cancel] cancelled tasks never reached the provider
+--- s_crash
+PASS [crash] k1 RUNNING and leased to the worker process before the kill
+PASS [crash] after SIGKILL the task is still RUNNING (nothing cleaned up)
+PASS [crash] a new process recovered k1 (attempt 2) and then ran k2
+PASS [crash] recovery was immediate (no backoff wait)
+PASS [crash] events: attempt 1 started in the killed pid and never ended; attempt 2 in a new pid
+PASS [crash] audit log records 'worker lost: worker process ... exited'
+PASS [crash] cost ledger keeps the killed call as 'started' (cost unknown), then the retry as 'ok'
+--- s_idempotency
+PASS [idempotency] same key + same request returns the same plan
+PASS [idempotency] same key + different request is refused
+PASS [idempotency] only one plan stored
+--- s_retries
+PASS [retries] final status and attempts per failure type
+PASS [retries] 503 retried after >= 30 s
+PASS [retries] malformed output retried with growing delay (>= 30 s, then >= 60 s)
+PASS [retries] non-retryable failures called the provider once
+PASS [retries] error text kept on final failures
+PASS [retries] audit trail shows RUNNING->PENDING retries with delay 30, 60, then FAILED
+PASS [sequential/consistency] one api_calls row per simulated HTTP call
+PASS [sequential/consistency] api_calls error rows match HTTP failures
+PASS [sequential/consistency] every ok call's cost equals tokens x configured price
+PASS [sequential/consistency] stored result of each COMPLETED task equals what the worker returned
+PASS [sequential/consistency] `orchestra plan` (new process) shows the same statuses as SQLite
+PASS [sequential/consistency] `orchestra usage` call and error counts equal SQLite
+PASS [sequential/consistency] database integrity check
+PASS [parallel/consistency] one api_calls row per simulated HTTP call
+PASS [parallel/consistency] api_calls error rows match HTTP failures
+PASS [parallel/consistency] every ok call's cost equals tokens x configured price
+PASS [parallel/consistency] stored result of each COMPLETED task equals what the worker returned
+PASS [parallel/consistency] `orchestra plan` (new process) shows the same statuses as SQLite
+PASS [parallel/consistency] `orchestra usage` call and error counts equal SQLite
+PASS [parallel/consistency] database integrity check
+PASS [cross_process/consistency] one api_calls row per simulated HTTP call
+PASS [cross_process/consistency] api_calls error rows match HTTP failures
+PASS [cross_process/consistency] every ok call's cost equals tokens x configured price
+PASS [cross_process/consistency] stored result of each COMPLETED task equals what the worker returned
+PASS [cross_process/consistency] `orchestra plan` (new process) shows the same statuses as SQLite
+PASS [cross_process/consistency] `orchestra usage` call and error counts equal SQLite
+PASS [cross_process/consistency] database integrity check
+PASS [propagation/consistency] one api_calls row per simulated HTTP call
+PASS [propagation/consistency] api_calls error rows match HTTP failures
+PASS [propagation/consistency] every ok call's cost equals tokens x configured price
+PASS [propagation/consistency] stored result of each COMPLETED task equals what the worker returned
+PASS [propagation/consistency] `orchestra plan` (new process) shows the same statuses as SQLite
+PASS [propagation/consistency] `orchestra usage` call and error counts equal SQLite
+PASS [propagation/consistency] database integrity check
+PASS [cancel/consistency] one api_calls row per simulated HTTP call
+PASS [cancel/consistency] api_calls error rows match HTTP failures
+PASS [cancel/consistency] every ok call's cost equals tokens x configured price
+PASS [cancel/consistency] stored result of each COMPLETED task equals what the worker returned
+PASS [cancel/consistency] `orchestra plan` (new process) shows the same statuses as SQLite
+PASS [cancel/consistency] `orchestra usage` call and error counts equal SQLite
+PASS [cancel/consistency] database integrity check
+PASS [crash/consistency] one api_calls row per simulated HTTP call
+PASS [crash/consistency] api_calls error rows match HTTP failures
+PASS [crash/consistency] every ok call's cost equals tokens x configured price
+PASS [crash/consistency] stored result of each COMPLETED task equals what the worker returned
+PASS [crash/consistency] `orchestra plan` (new process) shows the same statuses as SQLite
+PASS [crash/consistency] `orchestra usage` call and error counts equal SQLite
+PASS [crash/consistency] database integrity check
+PASS [retries/consistency] one api_calls row per simulated HTTP call
+PASS [retries/consistency] api_calls error rows match HTTP failures
+PASS [retries/consistency] every ok call's cost equals tokens x configured price
+PASS [retries/consistency] stored result of each COMPLETED task equals what the worker returned
+PASS [retries/consistency] `orchestra plan` (new process) shows the same statuses as SQLite
+PASS [retries/consistency] `orchestra usage` call and error counts equal SQLite
+PASS [retries/consistency] database integrity check
+
+81 PASS, 0 FAIL

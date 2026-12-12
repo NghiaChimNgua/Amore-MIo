@@ -1,0 +1,120 @@
+{
+ "roots": {
+  "cross_process": "acceptance/phase2/roots/crossprocess-000019"
+ },
+ "results": [
+  {
+   "scenario": "cross-process",
+   "check": "two OS processes shared the queue",
+   "result": "PASS",
+   "detail": [
+    4402,
+    4403
+   ]
+  },
+  {
+   "scenario": "cross-process",
+   "check": "global limit held: exactly 3 at once across both, not 4",
+   "result": "PASS",
+   "detail": 3
+  },
+  {
+   "scenario": "cross-process",
+   "check": "each task ran exactly once, all COMPLETED",
+   "result": "PASS",
+   "detail": {
+    "x0": [
+     "COMPLETED",
+     1
+    ],
+    "x1": [
+     "COMPLETED",
+     1
+    ],
+    "x2": [
+     "COMPLETED",
+     1
+    ],
+    "x3": [
+     "COMPLETED",
+     1
+    ],
+    "x4": [
+     "COMPLETED",
+     1
+    ],
+    "x5": [
+     "COMPLETED",
+     1
+    ]
+   }
+  },
+  {
+   "scenario": "cross_process/consistency",
+   "check": "one api_calls row per simulated HTTP call",
+   "result": "PASS",
+   "detail": [
+    6,
+    6
+   ]
+  },
+  {
+   "scenario": "cross_process/consistency",
+   "check": "api_calls error rows match HTTP failures",
+   "result": "PASS",
+   "detail": ""
+  },
+  {
+   "scenario": "cross_process/consistency",
+   "check": "every ok call's cost equals tokens x configured price",
+   "result": "PASS",
+   "detail": []
+  },
+  {
+   "scenario": "cross_process/consistency",
+   "check": "stored result of each COMPLETED task equals what the worker returned",
+   "result": "PASS",
+   "detail": {}
+  },
+  {
+   "scenario": "cross_process/consistency",
+   "check": "`orchestra plan` (new process) shows the same statuses as SQLite",
+   "result": "PASS",
+   "detail": {
+    "x0": "COMPLETED",
+    "x1": "COMPLETED",
+    "x2": "COMPLETED",
+    "x3": "COMPLETED",
+    "x4": "COMPLETED",
+    "x5": "COMPLETED"
+   }
+  },
+  {
+   "scenario": "cross_process/consistency",
+   "check": "`orchestra usage` call and error counts equal SQLite",
+   "result": "PASS",
+   "detail": [
+    [
+     "deepseek",
+     "deepseek-v4-pro",
+     "6",
+     "0",
+     "108",
+     "600",
+     "0",
+     "0.0025"
+    ],
+    [
+     6,
+     0
+    ]
+   ]
+  },
+  {
+   "scenario": "cross_process/consistency",
+   "check": "database integrity check",
+   "result": "PASS",
+   "detail": ""
+  }
+ ]
+}

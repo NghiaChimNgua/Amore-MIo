@@ -1,0 +1,181 @@
+# AI Orchestra
+
+A personal multi-agent research runtime for macOS. Claude Opus conducts. DeepSeek workers execute delegated tasks. A local Python runtime keeps every project, task, result, token count and cost in SQLite, independent of any chat history.
+
+**Status: Phases 1–2 (core infrastructure, agent orchestration).** Working today: persistent storage, both provider adapters, the Claude Desktop MCP server, mode switching, Keychain secrets, health checks, plans with task dependencies, a parallel worker pool with retry and crash recovery, the api-mode conductor, the CLI, and 82 tests. Phases 3–7 (document intelligence, evidence registry, quality gate, cost tuning, dashboard, benchmarks) are not built yet.
+
+## Requirements
+
+- macOS on Apple Silicon (tested on macOS 26, M3, 16 GB)
+- [uv](https://docs.astral.sh/uv/) (`brew install uv`). It installs Python 3.12 into the project if needed.
+- A DeepSeek API key. An Anthropic API key only for `api` mode.
+
+## Install
+
+```bash
+cd <this folder>
+uv sync                       # creates .venv and installs dependencies
+uv run orchestra init         # creates storage/ and the database
+```
+
+Add `alias orchestra="uv run --project <this folder> orchestra"` to `~/.zshrc` to call it from anywhere.
+
+## API keys (macOS Keychain)
+
+Never paste keys into a chat or a config file. Store them in the Keychain:
+
+```bash
+uv run orchestra secrets set deepseek     # prompts with hidden input
+uv run orchestra secrets set anthropic    # only needed for api mode
+uv run orchestra secrets status
+```
+
+`security` asks for the key itself, so it never reaches the shell history or the process list. An environment variable (`DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`) takes precedence over the Keychain. In `api` mode with no Anthropic key stored, the Anthropic SDK falls back to an `ant auth login` profile.
+
+## Modes
+
+| Mode | Conductor | Billing |
+|---|---|---|
+| `desktop` (default) | Claude Desktop, through your Claude subscription. Claude calls this runtime's MCP tools. | DeepSeek per token. The runtime never calls the Anthropic API. |
+| `api` | The runtime calls Claude Opus through the Anthropic API. | Anthropic and DeepSeek, both per token. |
+
+```bash
+uv run orchestra mode          # show
+uv run orchestra mode api      # switch (comments in settings.yaml are kept)
+ORCHESTRA_MODE=api uv run orchestra ...   # one command only
+```
+
+Only one conductor is active at a time. In `desktop` mode the Claude API adapter refuses to send requests. In `api` mode the MCP server refuses to delegate. Projects, tasks and history stay the same across a switch.
+
+A Claude subscription does not include API credit: the two are billed separately.
+
+## Connect Claude Desktop (desktop mode)
+
+```bash
+uv run orchestra mcp-config             # print the entry
+uv run orchestra mcp-config --install   # add it to Claude Desktop's config (a timestamped backup is made first)
+```
+
+Then quit and reopen Claude Desktop. It starts `orchestra mcp` on demand. That process also runs the worker pool in the background, so queued tasks keep running between tool calls while Claude Desktop is open, and resume when it reopens. Server logs: `~/Library/Logs/Claude/mcp-server-ai-orchestra.log` and `storage/orchestra.log`.
+
+MCP tools:
+
+| Tool | What it does |
+|---|---|
+| `orchestra_status` | Health checks, mode, token and cost totals |
+| `create_project`, `list_projects`, `list_plans` | Persistent projects and their plans |
+| `submit_plan` | Queues up to 12 tasks with dependencies; returns at once |
+| `get_plan` | Plan state and full results of finished tasks; waits up to 45 s for the plan to settle |
+| `delegate_task` | One task: queues it and waits up to 45 s for the result |
+| `cancel_plan` | Cancels tasks that have not started |
+| `get_task` | Full record of one task |
+
+Tools return within 45 s, below the usual MCP client timeout; for longer work Claude calls `get_plan` again. The server has no file, shell or delete tools. Workers have no web or file access either: Claude must pass the source material a task needs as `context`.
+
+Example prompt in Claude Desktop: *"Create an Orchestra project 'EV battery supply chain'. Plan three tasks: lithium refining capacity by country, cathode material price trends 2020–2025, and a supply-risk assessment that depends on the first two. Wait for the plan, then synthesise."*
+
+## Health and inspection
+
+```bash
+uv run orchestra health            # offline checks (free)
+uv run orchestra health --online   # also pings DeepSeek /models and, in api mode, the Anthropic Models API (free)
+uv run orchestra projects
+uv run orchestra plan PRJ-xxxxxxxx    # a project's plans
+uv run orchestra plan PLAN-xxxxxxxx   # one plan's tasks, statuses, attempts and errors
+uv run orchestra cancel PLAN-xxxxxxxx
+uv run orchestra work                 # run queued tasks from the terminal until none are left
+uv run orchestra tasks PRJ-xxxxxxxx --status FAILED
+uv run orchestra logs -n 30        # audit log and every cloud call
+uv run orchestra usage             # tokens and estimated cost per model; 'unfinished' = calls in flight or cut off by a crash
+uv run orchestra ask "Explain bullwhip effect in 3 lines"                     # one DeepSeek call, logged
+uv run orchestra ask --provider claude "..."                                  # api mode only
+```
+
+`health` exits non-zero when a check fails, so scripts can use it.
+
+## How a plan runs
+
+1. The conductor submits a plan: a goal and up to 12 tasks, each with a key, title, instructions, optional `context` and optional `depends_on` keys.
+2. The runtime rejects bad plans (duplicate keys, unknown or circular dependencies, too many tasks) and stores the rest as `PENDING`.
+3. The worker pool claims ready tasks: `PENDING`, past any retry delay, and every dependency `COMPLETED`. At most `cloud_workers` (3) run at once, counted across all `orchestra` processes.
+4. Each worker gets a fixed system prompt, its task, the results of its dependencies and its `context`. Dependency results and context are wrapped in `<untrusted_data>`; the worker is told they are data, not instructions.
+5. The worker must reply with JSON: `status, summary, findings, evidence, methodology, assumptions, limitations, risk_signals, confidence, recommended_next_steps`. Evidence from the model's own memory is labelled `model knowledge`.
+6. The runtime decides the outcome. `COMPLETED` needs a normal finish, valid JSON, a schema match and the worker's own `"completed"`.
+7. Network errors, rate limits, DeepSeek server errors and malformed output go back to `PENDING` after 30 s, 60 s, 120 s…, up to `task_max_attempts` (3). A missing key, a bad request, a cut-off answer, or a worker reporting `partial`/`failed` ends in `FAILED` at once; partial output is kept.
+8. When a task ends `FAILED`, `CANCELLED` or `BLOCKED`, the tasks that depend on it become `BLOCKED` instead of waiting forever.
+9. Each cloud call is recorded: provider, model, mode, bytes sent and their SHA-256 (not the content), tokens, estimated cost, latency, outcome.
+
+**Recovery.** Each claimed task carries a lease: the owning process and a deadline (request timeout + 2 minutes). If that process exits (Claude Desktop quit, crash, reboot) or the deadline passes, the next scheduler pass puts the task back in the queue at once. Nothing is lost: plans and results are in SQLite.
+
+Reusing an `idempotency_key` on `submit_plan` or `delegate_task` returns the earlier plan if the request is identical, and is refused otherwise.
+
+Task statuses: `PENDING, ASSIGNED, RUNNING, REVIEW, COMPLETED, BLOCKED, FAILED, ESCALATED, CANCELLED`. Allowed transitions are enforced in `orchestra/database.py`. `COMPLETED` and `CANCELLED` are final. `REVIEW` and `ESCALATED` arrive with the review engine (Phase 4).
+
+## API mode: one command
+
+```bash
+uv run orchestra mode api
+uv run orchestra run "Assess lithium supply risk for EU battery makers to 2030" --project PRJ-xxxxxxxx
+```
+
+Claude plans (structured JSON output), the worker pool runs the plan, then Claude writes a Markdown report from the results to `storage/outputs/PLAN-xxxxxxxx.md` (also stored in the database). Both Claude calls and every DeepSeek call are billed per token. The report is not yet checked by the quality gate (Phase 4).
+
+## Configuration
+
+- `config/settings.yaml`: mode, data directory, timeouts, retries, worker pool size, attempts per task, tasks per plan, minimum free disk.
+- `config/models.yaml`: conductor and worker models, provider URLs, prices.
+
+Current defaults: conductor `claude-opus-5-5` at effort `high` with server-side refusal fallback on; worker `deepseek-v4-pro` with reasoning effort `high`. Prices were checked on 2026-12-12. DeepSeek charges half off-peak; cost estimates use peak rates, so they are an upper bound.
+
+Every distinct configuration is stored once in the `config_versions` table.
+
+## Data
+
+Everything lives in `storage/` (set `data_dir` to move it):
+
+- `storage/orchestra.db`: SQLite in WAL mode. Tables: `projects`, `plans`, `tasks`, `task_deps`, `api_calls`, `audit_log`, `config_versions`. Schema migrations are numbered and applied automatically, one process at a time.
+- `storage/outputs/`: reports written in api mode.
+- `storage/orchestra.log`: runtime log.
+
+Back up by copying `storage/` while no `orchestra` process is writing.
+
+## Tests
+
+```bash
+uv run pytest                 # 82 offline tests, no network, no cost
+uv run pytest -m live         # real DeepSeek and Claude calls (a few cents); needs keys
+```
+
+Layout: unit tests in `tests/`, the real MCP server over stdio in `tests/integration/`, P0 security properties in `tests/security/`, paid calls in `tests/live/`.
+
+## Project layout
+
+```
+config/                  settings.yaml, models.yaml
+orchestra/
+  cli.py                 the `orchestra` command
+  config.py              load, validate, switch mode
+  secrets.py             env var, then macOS Keychain
+  database.py            SQLite schema, migrations, task state machine, atomic claiming
+  health.py              health checks
+  planner.py             plan validation (dependency graph), submit, wait, cancel
+  orchestrator.py        worker pool: parallel runs, blocking, crash recovery
+  conductor.py           api mode: Claude plans, workers run, Claude synthesises
+  agents/deepseek_worker.py      one worker: prompt, structured output, retry policy
+  integrations/base.py           result type, cost estimate, call ledger
+  integrations/claude_api.py     Anthropic API adapter (api mode only)
+  integrations/deepseek_api.py   DeepSeek adapter
+  integrations/claude_desktop_mcp.py   MCP server for Claude Desktop
+tests/
+IMPLEMENTATION_LOG.md
+```
+
+The code is one `orchestra` package instead of top-level `core/`, `agents/`, and other folders: names like `core` collide with other installed packages, and data (`storage/`) stays apart from code. Modules from the original plan arrive in the phase that needs them.
+
+If you move this folder, run `uv sync` again and then `orchestra mcp-config --install`, because the virtual environment and the Claude Desktop entry hold absolute paths.
+
+In a folder synced by iCloud Drive (such as Documents with "Desktop & Documents Folders" on), keep the virtual environment out of iCloud. iCloud marks files inside dot-folders as hidden, and Python then skips the hidden `.pth` file that makes `orchestra` importable (`ModuleNotFoundError: No module named 'orchestra'`). iCloud skips any name ending in `.nosync`:
+
+```bash
+rm -rf .venv && UV_PROJECT_ENVIRONMENT=.venv.nosync uv sync && ln -s .venv.nosync .venv
+```

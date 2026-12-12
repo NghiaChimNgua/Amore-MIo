@@ -1,0 +1,11 @@
+$ orchestra health --online   (production config, read-only checks; DeepSeek GET /models is free)
+[OK  ] python               3.12.14
+[OK  ] mode                 desktop
+[OK  ] database             <project>/storage/orchestra.db (schema v2)
+[OK  ] disk                 233 GB free (minimum 20)
+[OK  ] memory               41% available
+[OK  ] deepseek key         found in keychain
+[OK  ] anthropic key        not needed in desktop mode
+[OK  ] claude desktop mcp   registered in Claude Desktop
+[OK  ] deepseek online      deepseek-v4-pro available
+exit=0
