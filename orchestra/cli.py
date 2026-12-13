@@ -6,7 +6,9 @@ import argparse
 import json
 import logging
 import shutil
+import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -260,10 +262,24 @@ def _port(text: str) -> int:
 
 
 def cmd_dashboard(cfg, args):
+    keyboard, to_quit = sys.stdin.isatty(), "To stop the dashboard, type q and press Return."
     with dashboard.server(cfg, args.port) as server:
-        print(f"Read-only dashboard: http://{dashboard.HOST}:{server.server_port}/\n"
-              "Only this Mac can open it. Ctrl-C stops it.", flush=True)
-        server.serve_forever()
+        url = f"http://{dashboard.HOST}:{server.server_port}/"
+        print(f"Read-only dashboard: {url}\nOnly this Mac can open it. Keep this window open.\n"
+              + (f"{to_quit} Control-C also works." if keyboard else "Control-C stops the dashboard."), flush=True)
+        if sys.stdout.isatty():  # a person, not a test or a script
+            subprocess.run(["/usr/bin/open", url])  # if this fails, the address is still on the screen
+        if not keyboard:
+            server.serve_forever()
+            return
+        # shutdown() blocks forever in the thread that runs serve_forever(), so the server gets its own.
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            while input().strip().lower() != "q":
+                print(to_quit, flush=True)
+        finally:  # also after Control-C
+            server.shutdown()
+    print("The dashboard has stopped.")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -334,7 +350,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--project")
     s.set_defaults(fn=cmd_usage)
 
-    s = sub.add_parser("dashboard", help="serve a read-only status page on this Mac only, until Ctrl-C")
+    s = sub.add_parser("dashboard", help="open a read-only status page in the browser, on this Mac only, until you type q")
     s.add_argument("--port", type=_port, default=dashboard.PORT, help="default: %(default)s")
     s.set_defaults(fn=cmd_dashboard)
     return p
