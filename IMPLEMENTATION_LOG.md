@@ -225,7 +225,7 @@ The running MCP server starts `extraction.py` from this folder for each import, 
 
 ## 2026-12-13 — Phase 3.0: approval and spend gate
 
-Uncommitted, awaiting review. The recommended limits were $1.00 per document task and $5.00 per project and day. **The owner set twice that on 2026-12-13: $2.00 and $10.00** in `config/settings.yaml`. The limits and the gate take effect at the next server start; every send still needs the owner's approval. `PHASE3_PLAN.md` section 3.0 has the owner's 80/20 policy, the basis for these numbers and the known limits.
+Reviewed and committed as `11fbe04`. The recommended limits were $1.00 per document task and $5.00 per project and day. **The owner set twice that on 2026-12-13: $2.00 and $10.00** in `config/settings.yaml`. The limits and the gate take effect at the next server start; every send still needs the owner's approval. `PHASE3_PLAN.md` section 3.0 has the owner's 80/20 policy, the basis for these numbers and the known limits.
 
 ### Built
 
@@ -279,7 +279,7 @@ Checks (synthetic documents, mock DeepSeek, `ORCHESTRA_ROOT` outside the project
 
 ### Hard daily caps per project and provider
 
-Uncommitted, awaiting review. The owner asked for separate caps on every billable call: **CNY 20 per project and day for DeepSeek, USD 10 per project and day for the Anthropic API**, with costs converted at **6.82 CNY per USD**. The rate was 6.70 at first; the owner approved 6.82 the same day, because DeepSeek's price lists in yuan and dollars are 6.818 apart. Settings: `deepseek_project_day_limit_cny`, `anthropic_project_day_limit_usd`, `usd_to_cny_rate`. Both document limits stay ($2.00 and $10.00).
+Reviewed and committed as `11fbe04`. The owner asked for separate caps on every billable call: **CNY 20 per project and day for DeepSeek, USD 10 per project and day for the Anthropic API**, with costs converted at **6.82 CNY per USD**. The rate was 6.70 at first; the owner approved 6.82 the same day, because DeepSeek's price lists in yuan and dollars are 6.818 apart. Settings: `deepseek_project_day_limit_cny`, `anthropic_project_day_limit_usd`, `usd_to_cny_rate`. Both document limits stay ($2.00 and $10.00).
 
 Built:
 
@@ -315,4 +315,4 @@ Checks (synthetic data, mock providers, `ORCHESTRA_ROOT` outside the project):
 
 ### Note for deployment
 
-The next start of the MCP server or any `orchestra` command in this folder migrates the production database from v4 to v6. Finish the review and back it up first. **Until Claude Desktop restarts, its running servers use the old code and enforce no cap.**
+The next start of the MCP server or any `orchestra` command in this folder migrates the production database from v4 to v6. Back it up first. **Until Claude Desktop restarts, its running servers use the old code and enforce no cap.**

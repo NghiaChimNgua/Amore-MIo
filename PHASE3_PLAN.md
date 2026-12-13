@@ -5,9 +5,9 @@
 | Part | State |
 |---|---|
 | 3.1 Local intake and digital text extraction | Built, committed (`4505496`) and in use: production is at schema v4 |
-| 3.0 Data and cost gates | **Built and tested with synthetic files and a mock provider, awaiting review.** The owner set the document limits and the daily provider caps on 2026-12-13. They take effect at the next server start |
+| 3.0 Data and cost gates | Built, reviewed and committed (`11fbe04`). Tested with synthetic files and mock providers only. The owner set the document limits and the daily provider caps on 2026-12-13. They take effect at the next server start |
 | 3.2 Scanned documents and images (OCR) | Built, reviewed and committed (`39555e9`). One live smoke import worked; 33 of its 196 regions need a check against the original |
-| 3.3 Complex tables, charts and analysis handoff | Not started; needs 3.0 reviewed |
+| 3.3 Complex tables, charts and analysis handoff | Not started |
 
 ## Goal
 
@@ -32,7 +32,7 @@ Let AI Orchestra ingest local documents, extract useful content without losing i
 
 ## Work sequence
 
-### 3.0 — Data and cost gates (built, awaiting review)
+### 3.0 — Data and cost gates (built, reviewed)
 
 **Owner's policy (2026-12-13): 80% output quality and speed, 20% cost.** Use the best quality and speed per unit of cost, and spend more when that clearly improves the result. Avoid wasteful calls, redundant agents and unnecessary document text. 80/20 is a priority, not a split of dollars.
 
