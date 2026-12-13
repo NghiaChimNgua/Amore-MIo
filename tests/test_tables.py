@@ -588,7 +588,7 @@ def test_tables_and_charts_go_through_the_same_gate_with_their_location(cfg, sto
     _, text, _ = gate.owner_view(cfg, store, preview["preview_id"])
     assert '[page:1/table:1] [["Item", "Q1", "Q2", "Total"]' in text and "worked out from ruled lines" in text
     assert doc["sha256"] in text and "[page:1] " not in text  # only the selected table, not the page text
-    assert '"location": "page, section or URL' in text  # the worker must say where each claim comes from
+    assert '"location": "for a document' in text  # the worker must say where each claim comes from
     with pytest.raises(gate.GateError, match="is pending"):
         gate.queue(cfg, store, preview["preview_id"])
 

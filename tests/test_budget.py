@@ -16,7 +16,8 @@ from orchestra.integrations.base import ProviderError
 from orchestra.orchestrator import Orchestrator
 
 DEEPSEEK_CAP, ANTHROPIC_CAP, RATE = budget.SETTINGS
-ANSWER = {"status": "completed", "summary": "Done", "findings": [], "evidence": [], "methodology": [],
+ANSWER = {"status": "completed", "summary": "Done", "findings": ["f"], "methodology": [],
+          "evidence": [{"supports": [1], "claim": "c", "source": "model knowledge", "location": "", "quote": ""}],
           "assumptions": [], "limitations": [], "risk_signals": [], "confidence": 0.5, "recommended_next_steps": []}
 MIDNIGHT = ("localtime", "start of day", "utc")
 

@@ -2,7 +2,7 @@
 
 A personal multi-agent research runtime for macOS. Claude Opus conducts. DeepSeek workers execute delegated tasks. A local Python runtime keeps every project, task, result, token count and cost in SQLite, independent of any chat history.
 
-**Status: Phases 1–2 (core infrastructure, agent orchestration), Phase 3.1 (local document import and extraction), Phase 3.2 (local OCR), Phase 3.3 (local extraction of tables and charts) and Phase 3.0 (approval for document text, and hard daily spend caps for every billable call).** Working today: persistent storage, both provider adapters, the Claude Desktop MCP server, mode switching, Keychain secrets, health checks, plans with task dependencies, a parallel worker pool with retry and crash recovery, the api-mode conductor, the CLI, local import and text extraction for PDF, DOCX, XLSX and PPTX, local OCR for scanned PDF pages, JPEG and PNG, tables with rows and columns from PDFs and scans, chart values from Office files, and 394 offline tests. Not built yet: the last part of Phase 3 (reading charts that exist only as a picture) and Phases 4–7 (evidence registry, quality gate, cost tuning, dashboard, benchmarks).
+**Status: Phases 1–2 (core infrastructure, agent orchestration), Phase 3.1 (local document import and extraction), Phase 3.2 (local OCR), Phase 3.3 (local extraction of tables and charts), Phase 3.0 (approval for document text, and hard daily spend caps for every billable call) and Phase 4 (evidence registry and quality gate; not yet reviewed).** Working today: persistent storage, both provider adapters, the Claude Desktop MCP server, mode switching, Keychain secrets, health checks, plans with task dependencies, a parallel worker pool with retry and crash recovery, the api-mode conductor, the CLI, local import and text extraction for PDF, DOCX, XLSX and PPTX, local OCR for scanned PDF pages, JPEG and PNG, tables with rows and columns from PDFs and scans, chart values from Office files, a local check of the evidence for every finding, and 433 offline tests. Not built yet: the last part of Phase 3 (reading charts that exist only as a picture) and Phases 5–7 (cost tuning, dashboard, benchmarks).
 
 ## Requirements
 
@@ -69,6 +69,7 @@ MCP tools:
 | `delegate_task` | One task: queues it and waits up to 40 s for the result |
 | `cancel_plan` | Cancels tasks that have not started |
 | `get_task` | Full record of one task |
+| `get_evidence` | A task's findings, their evidence and where each piece comes from; read only |
 | `import_document` | Imports one PDF, DOCX, XLSX, PPTX, JPEG or PNG from the inbox, by filename; returns file facts, never the text |
 | `list_documents` | File facts and parser warnings for a project's documents; never the text |
 | `preview_document` | Prepares one request to send document text to DeepSeek or Claude Desktop: destination, parts, size, fingerprint, cost. Sends nothing |
@@ -88,6 +89,8 @@ uv run orchestra plan PRJ-xxxxxxxx    # a project's plans
 uv run orchestra plan PLAN-xxxxxxxx   # one plan's tasks, statuses, attempts and errors
 uv run orchestra cancel PLAN-xxxxxxxx
 uv run orchestra approve PRV-xxxxxxxx # read the exact text of a document preview, then approve or decline it
+uv run orchestra review               # results that the quality gate holds
+uv run orchestra review TASK-xxxxxxxx # one task's findings and evidence; for a held one, accept, retry or cancel
 uv run orchestra work                 # run queued tasks from the terminal until none are left
 uv run orchestra tasks PRJ-xxxxxxxx --status FAILED
 uv run orchestra logs -n 30        # audit log and every cloud call
@@ -104,17 +107,36 @@ uv run orchestra ask --project PRJ-xxxxxxxx --provider claude "..."             
 2. The runtime rejects bad plans (duplicate keys, unknown or circular dependencies, too many tasks) and stores the rest as `PENDING`.
 3. The worker pool claims ready tasks: `PENDING`, past any retry delay, and every dependency `COMPLETED`. At most `cloud_workers` (3) run at once, counted across all `orchestra` processes.
 4. Each worker gets a fixed system prompt, its task, the results of its dependencies and its `context`. Dependency results and context are wrapped in `<untrusted_data>`; the worker is told they are data, not instructions.
-5. The worker must reply with JSON: `status, summary, findings, evidence, methodology, assumptions, limitations, risk_signals, confidence, recommended_next_steps`. Evidence from the model's own memory is labelled `model knowledge`.
-6. The runtime decides the outcome. `COMPLETED` needs a normal finish, valid JSON, a schema match and the worker's own `"completed"`.
+5. The worker must reply with JSON: `status, summary, findings, evidence, methodology, assumptions, limitations, risk_signals, confidence, recommended_next_steps`. Each piece of evidence names the findings it supports, its source and an exact quote. Evidence from the model's own memory is labelled `model knowledge`.
+6. The runtime decides the outcome. `COMPLETED` needs a normal finish, valid JSON, a schema match, the worker's own `"completed"`, and evidence for every finding (see below).
 7. Network errors, rate limits, DeepSeek server errors and malformed output go back to `PENDING` after 30 s, 60 s, 120 s…, up to `task_max_attempts` (3). A missing key, a bad request, a cut-off answer, or a worker reporting `partial`/`failed` ends in `FAILED` at once; partial output is kept.
-8. When a task ends `FAILED`, `CANCELLED` or `BLOCKED`, the tasks that depend on it become `BLOCKED` instead of waiting forever.
+8. When a task ends `FAILED`, `CANCELLED`, `BLOCKED` or `ESCALATED`, the tasks that depend on it become `BLOCKED` instead of waiting forever. If you accept or repeat an `ESCALATED` task, they continue.
 9. Each cloud call is recorded: provider, model, mode, bytes sent and their SHA-256 (not the content), tokens, estimated cost, latency, outcome.
 
 **Recovery.** Each claimed task carries a lease: the owning process and a deadline (request timeout + 2 minutes). If that process exits (Claude Desktop quit, crash, reboot) or the deadline passes, the next scheduler pass puts the task back in the queue at once. Nothing is lost: plans and results are in SQLite.
 
 Reusing an `idempotency_key` on `submit_plan` or `delegate_task` returns the earlier plan if the request is identical, and is refused otherwise.
 
-Task statuses: `PENDING, ASSIGNED, RUNNING, REVIEW, COMPLETED, BLOCKED, FAILED, ESCALATED, CANCELLED`. Allowed transitions are enforced in `orchestra/database.py`. `COMPLETED` and `CANCELLED` are final. `REVIEW` and `ESCALATED` arrive with the review engine (Phase 4).
+Task statuses: `PENDING, ASSIGNED, RUNNING, REVIEW, COMPLETED, BLOCKED, FAILED, ESCALATED, CANCELLED`. Allowed transitions are enforced in `orchestra/database.py`. `COMPLETED` and `CANCELLED` are final. A result waits in `REVIEW` while its evidence is checked, and in `ESCALATED` until you decide.
+
+## Evidence and the quality gate
+
+Before a task is `COMPLETED`, the runtime compares its findings with what the task was given. This runs on this Mac, calls no model and costs nothing. It is separate from the approval for document text.
+
+| State of a finding | Meaning |
+|---|---|
+| `sourced` | Its quote is, word for word, in the document part, context or earlier result that it names |
+| `unverified` | It rests on model knowledge, also when that came through an earlier task |
+| `unsupported` | It has no evidence, or the quote or its source could not be found |
+
+- A result with an `unsupported` finding, or with no finding, becomes `ESCALATED`. Claude sees it with that label but cannot accept it. Run `uv run orchestra review TASK-xxxxxxxx` and type `accept`, `retry` (a new paid call) or `cancel`.
+- Accepting does not change the labels.
+- **`sourced` does not mean true.** It means that the quote exists. Whether the finding follows from it needs a reader.
+- A finding that something is missing from a document has no quote. It is held, or `unverified` if the worker names model knowledge as its source.
+- For document evidence, the registry leads to the file, its SHA-256, the page, cell or region, and the OCR confidence and warnings.
+- Results from before Phase 4 have no labels.
+
+`PHASE4_PLAN.md` has the rules, the failure cases and the limits.
 
 ## Import documents (local only)
 
@@ -190,7 +212,7 @@ uv run orchestra mode api
 uv run orchestra run "Assess lithium supply risk for EU battery makers to 2030" --project PRJ-xxxxxxxx
 ```
 
-Claude plans (structured JSON output), the worker pool runs the plan, then Claude writes a Markdown report from the results to `storage/outputs/PLAN-xxxxxxxx.md` (also stored in the database). Both Claude calls and every DeepSeek call are billed per token. The report is not yet checked by the quality gate (Phase 4).
+Claude plans (structured JSON output), the worker pool runs the plan, then Claude writes a Markdown report from the results to `storage/outputs/PLAN-xxxxxxxx.md` (also stored in the database). Both Claude calls and every DeepSeek call are billed per token. Claude gets the state of every finding, but the report itself is not checked.
 
 ## Configuration
 
@@ -205,7 +227,7 @@ Every distinct configuration is stored once in the `config_versions` table.
 
 Everything lives in `storage/` (set `data_dir` to move it):
 
-- `storage/orchestra.db`: SQLite in WAL mode. Tables: `projects`, `plans`, `tasks`, `task_deps`, `api_calls`, `audit_log`, `config_versions`, `documents`, `document_units`, `document_previews`. Schema migrations are numbered and applied automatically, one process at a time.
+- `storage/orchestra.db`: SQLite in WAL mode. Tables: `projects`, `plans`, `tasks`, `task_deps`, `api_calls`, `audit_log`, `config_versions`, `documents`, `document_units`, `document_previews`, `findings`, `evidence`, `finding_evidence`. Schema migrations are numbered and applied automatically, one process at a time.
 - `storage/outputs/`: reports written in api mode.
 - `storage/documents/`: `inbox/` for files to import, `originals/` for stored copies. Extracted text is in the database.
 - `storage/orchestra.log`: runtime log.
@@ -215,7 +237,7 @@ Back up by copying `storage/` while no `orchestra` process is writing.
 ## Tests
 
 ```bash
-uv run pytest                 # 394 offline tests, no network, no cost
+uv run pytest                 # 433 offline tests, no network, no cost
 uv run pytest -m live         # real DeepSeek and Claude calls (a few cents); needs keys
 ```
 
@@ -237,6 +259,7 @@ orchestra/
   documents.py           document import: inbox, duplicates, storage
   gate.py                owner approval and limits for document text
   budget.py              hard daily spend caps per project and provider
+  quality.py             evidence registry, check of every finding, the owner's decision on held results
   extraction.py          local parsers, run in a child process
   ocr.py                 local OCR with Apple Vision
   tables.py              rows and columns of tables in PDFs and scans

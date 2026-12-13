@@ -2,7 +2,8 @@
 
 The runtime, not the worker, decides the final task status: a task becomes
 COMPLETED only when the call finished normally, the output parses, matches the
-schema, and the worker itself reports "completed". Failures that may pass on a
+schema, the worker itself reports "completed", and the quality gate (quality.py)
+finds evidence for every finding. Failures that may pass on a
 second try go back to PENDING with a growing delay, up to task_max_attempts.
 """
 
@@ -15,13 +16,15 @@ from orchestra.config import Config
 from orchestra.database import Store
 from orchestra.integrations import deepseek_api
 
+CONTEXT, MODEL_KNOWLEDGE = "context from the conductor", "model knowledge"  # sources that evidence can name
 OUTPUT_SCHEMA = {
     "status": "completed | partial | blocked | failed",
     "summary": "string",
     "findings": ["string"],
-    "evidence": [{"claim": "string", "source": "document, dependency task, or 'model knowledge'",
-                  "location": "page, section or URL; empty if none",
-                  "quote": "exact supporting text; empty if none"}],
+    "evidence": [{"supports": [1], "claim": "string",
+                  "source": "the source attribute of the <untrusted_data> it comes from, or 'model knowledge'",
+                  "location": "for a document, the label in square brackets before the text, such as page:3; else empty",
+                  "quote": "supporting text, copied exactly and in one piece; empty only for model knowledge"}],
     "methodology": ["string"],
     "assumptions": ["string"],
     "limitations": ["string"],
@@ -45,6 +48,9 @@ Rules:
 - Never invent sources, numbers, quotes or citations. When a claim rests on your own knowledge rather than
   provided data, set its evidence source to "model knowledge". If evidence is missing, say so under
   limitations and lower your confidence.
+- Give at least one finding, and at least one piece of evidence for every finding. "supports" holds the numbers of
+  the findings that the evidence supports; the first finding is 1. Every quote is compared with its source: a
+  result with a finding without evidence, or a quote that is not in its source, is held back.
 - If you cannot finish, set status to "partial", "blocked" or "failed" and explain why in the summary.
   Never claim work you did not do.
 
@@ -62,6 +68,18 @@ def validate(output: object) -> list[str]:
     if not isinstance(output.get("summary"), str) or not output.get("summary", "").strip():
         problems.append("summary must be a non-empty string")
     problems += [f"{k} must be a list" for k in LIST_KEYS if k in output and not isinstance(output[k], list)]
+    findings, evidence = (v if isinstance(v := output.get(k), list) else [] for k in ("findings", "evidence"))
+    problems += [f"finding {n} must be a non-empty string" for n, f in enumerate(findings, 1)
+                 if not isinstance(f, str) or not f.strip()]
+    for n, e in enumerate(evidence, 1):
+        if not isinstance(e, dict):
+            problems.append(f"evidence {n} must be an object")
+            continue
+        if wrong := [k for k in ("claim", "source", "location", "quote") if not isinstance(e.get(k), str)]:
+            problems.append(f"evidence {n}: {', '.join(wrong)} must be strings")
+        supports = e.get("supports")
+        if not isinstance(supports, list) or not all(type(s) is int and 1 <= s <= len(findings) for s in supports):
+            problems.append(f"evidence {n}: supports must be a list of finding numbers")
     c = output.get("confidence")
     if isinstance(c, bool) or not isinstance(c, (int, float)) or not 0 <= c <= 1:
         problems.append("confidence must be a number from 0 to 1")
@@ -81,7 +99,7 @@ def build_prompt(task: dict, dependencies: list[dict] = ()) -> str:
         prompt += untrusted(json.dumps(result, ensure_ascii=False, indent=1),
                              f"result of earlier task {dep['task_key'] or dep['id']}: {dep['title'][:80]}")
     if task["context"]:
-        prompt += untrusted(task["context"], "context from the conductor")
+        prompt += untrusted(task["context"], CONTEXT)
     return prompt
 
 
@@ -98,7 +116,7 @@ def retry_or_fail(cfg: Config, store: Store, task_id: str, error: str, *,
 
 def run_task(cfg: Config, store: Store, task_id: str) -> dict:
     """Run a task the orchestrator has claimed (status ASSIGNED)."""
-    from orchestra import gate  # here, because gate imports this module
+    from orchestra import gate, quality  # here, because they import this module
     store.transition(task_id, "RUNNING")
     task = store.get_task(task_id)
 
@@ -119,15 +137,17 @@ def run_task(cfg: Config, store: Store, task_id: str) -> dict:
         return fail(f"worker output incomplete (finish_reason={res.stop_reason})", res.stop_reason in RETRY_FINISH)
     try:
         output = json.loads(res.text)
-    except json.JSONDecodeError as e:
+        json.dumps(output, ensure_ascii=False).encode()  # half a surrogate pair is valid JSON but cannot be stored
+    except ValueError as e:
         return fail(f"worker output is not valid JSON: {e}", retryable=True)
     if problems := validate(output):
-        return fail("worker output failed schema check: " + "; ".join(problems), retryable=True,
+        return fail("worker output failed schema check: " + "; ".join(problems[:10]), retryable=True,
                     result=output if isinstance(output, dict) else None)
 
     output["task_id"] = task_id
     if output["status"] == "completed":
-        return store.transition(task_id, "COMPLETED", result=output)
+        store.transition(task_id, "REVIEW", result=output)  # stored first: a paid answer survives an interrupted check
+        return quality.review(store, task_id)
     if output["status"] == "blocked":
         # errors go to the audit log, which must not hold document text
         error = "the worker reported blocked; see its result" if preview_id else output["summary"][:500]

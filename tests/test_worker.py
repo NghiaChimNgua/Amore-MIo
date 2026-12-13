@@ -6,7 +6,8 @@ from orchestra.agents import deepseek_worker as w
 from orchestra.integrations.base import LLMResult, ProviderError
 
 VALID = {
-    "status": "completed", "summary": "Done", "findings": ["f"], "evidence": [], "methodology": [],
+    "status": "completed", "summary": "Done", "findings": ["f"], "methodology": [],
+    "evidence": [{"supports": [1], "claim": "c", "source": "model knowledge", "location": "", "quote": ""}],
     "assumptions": [], "limitations": [], "risk_signals": [], "confidence": 0.8, "recommended_next_steps": [],
 }
 
@@ -41,7 +42,13 @@ def test_completed(run_one, fake_llm):
     (json.dumps({**VALID, "confidence": 2}), "stop", "confidence"),
     (json.dumps({k: v for k, v in VALID.items() if k != "evidence"}), "stop", "missing key: evidence"),
     (json.dumps({**VALID, "findings": "x"}), "stop", "findings must be a list"),
+    (json.dumps({**VALID, "findings": ["f", " "]}), "stop", "finding 2 must be a non-empty string"),
+    (json.dumps({**VALID, "evidence": ["f"]}), "stop", "evidence 1 must be an object"),
+    (json.dumps({**VALID, "evidence": [{"supports": [1], "claim": "c"}]}), "stop", "evidence 1: source, location, quote must"),
+    *((json.dumps({**VALID, "evidence": [VALID["evidence"][0] | {"supports": s}]}), "stop", "evidence 1: supports must")
+      for s in (1, [0], [2], [True], ["1"])),
     (json.dumps(VALID), "insufficient_system_resource", "incomplete"),
+    (json.dumps({**VALID, "findings": ["half an emoji \ud83d"]}), "stop", "surrogates not allowed"),
 ])
 def test_bad_output_is_retried_later(run_one, fake_llm, text, stop, error):
     fake_llm(text=text, stop=stop)

@@ -57,9 +57,11 @@ def _attempts_before(name: str) -> int:
 
 def _answer(name: str, prompt: str, status: str = "completed", finish: str = "stop") -> dict:
     seen = sorted(set(re.findall(r'"summary": "result of ([\w-]+)"', prompt)))  # summaries of dependency results
+    findings = [f"saw: result of {s}" for s in seen] or ["simulated finding"]
     content = {
-        "status": status, "summary": f"result of {name}", "findings": [f"saw: result of {s}" for s in seen],
-        "evidence": [], "methodology": ["simulated"], "assumptions": [], "limitations": ["simulated worker"],
+        "status": status, "summary": f"result of {name}", "findings": findings,
+        "evidence": [{"supports": [n for n, _ in enumerate(findings, 1)], "claim": "simulated", "source": "model knowledge",
+                      "location": "", "quote": ""}], "methodology": ["simulated"], "assumptions": [], "limitations": ["simulated worker"],
         "risk_signals": [], "confidence": 0.5, "recommended_next_steps": [],
     }
     return {"id": f"sim-{name}-{time.time_ns()}", "model": "deepseek-v4-pro",

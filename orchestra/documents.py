@@ -138,7 +138,7 @@ def get_document(store: Store, document_id: str) -> dict:
         row = c.execute("SELECT * FROM documents WHERE id=?", (document_id,)).fetchone()
         if row is None:
             raise NotFound(f"document {document_id} not found")
-        units = c.execute("SELECT unit_type, locator, content, extraction_method, confidence, warnings"
+        units = c.execute("SELECT id, document_id, unit_type, locator, content, extraction_method, confidence, warnings"
                           " FROM document_units WHERE document_id=? ORDER BY id", (document_id,)).fetchall()
     return dict(row) | {"metadata": json.loads(row["metadata"]), "warnings": json.loads(row["warnings"]),
                         "units": [dict(u) | {"warnings": json.loads(u["warnings"])} for u in units]}

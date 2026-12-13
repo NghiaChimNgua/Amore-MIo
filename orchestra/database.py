@@ -21,12 +21,13 @@ STATUSES = ("PENDING", "ASSIGNED", "RUNNING", "REVIEW", "COMPLETED",
 
 # Allowed task status changes. COMPLETED and CANCELLED are final.
 # An automatic retry goes from ASSIGNED/RUNNING straight back to PENDING, so a task
-# resting in FAILED has given up. FAILED/BLOCKED/ESCALATED -> PENDING is a manual retry.
+# resting in FAILED has given up. ESCALATED -> PENDING is the owner's retry. BLOCKED -> PENDING happens when the
+# dependencies can complete after all. No result becomes COMPLETED without passing REVIEW (orchestra/quality.py).
 TRANSITIONS: dict[str, set[str]] = {
     "PENDING": {"ASSIGNED", "BLOCKED", "CANCELLED"},
     "ASSIGNED": {"RUNNING", "PENDING", "FAILED", "CANCELLED"},
-    "RUNNING": {"PENDING", "REVIEW", "COMPLETED", "FAILED", "BLOCKED", "ESCALATED", "CANCELLED"},
-    "REVIEW": {"RUNNING", "COMPLETED", "FAILED", "ESCALATED", "CANCELLED"},
+    "RUNNING": {"PENDING", "REVIEW", "FAILED", "BLOCKED", "ESCALATED", "CANCELLED"},
+    "REVIEW": {"COMPLETED", "ESCALATED"},
     "BLOCKED": {"PENDING", "CANCELLED"},
     "FAILED": {"PENDING", "CANCELLED"},
     "ESCALATED": {"PENDING", "COMPLETED", "CANCELLED"},
@@ -213,6 +214,41 @@ MIGRATIONS = [
     ALTER TABLE api_calls ADD COLUMN billing TEXT NOT NULL DEFAULT 'metered'
         CHECK (billing IN ('metered','non-metered'));
     """,
+    # 7: the Evidence Registry (orchestra/quality.py): findings, their evidence, and the source of each piece.
+    # claim, source, location and quote are the worker's words; the other columns are what the check found.
+    f"""
+    CREATE TABLE findings (
+        id      INTEGER PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id),
+        attempt INTEGER NOT NULL,
+        number  INTEGER NOT NULL,
+        text    TEXT NOT NULL,
+        state   TEXT NOT NULL CHECK (state IN ('sourced','unverified','unsupported')),
+        UNIQUE(task_id, attempt, number)
+    );
+    CREATE TABLE evidence (
+        id             INTEGER PRIMARY KEY,
+        task_id        TEXT NOT NULL REFERENCES tasks(id),
+        attempt        INTEGER NOT NULL,
+        number         INTEGER NOT NULL,
+        claim          TEXT NOT NULL,
+        source         TEXT NOT NULL,
+        location       TEXT NOT NULL,
+        quote          TEXT NOT NULL,
+        source_type    TEXT NOT NULL CHECK (source_type IN ('document','task','context','model knowledge','unknown')),
+        unit_id        INTEGER REFERENCES document_units(id),
+        source_task_id TEXT REFERENCES tasks(id),
+        state          TEXT NOT NULL CHECK (state IN ('sourced','unverified','unsupported')),
+        problem        TEXT,
+        recorded_at    TEXT NOT NULL DEFAULT {_NOW},
+        UNIQUE(task_id, attempt, number)
+    );
+    CREATE TABLE finding_evidence (
+        finding_id  INTEGER NOT NULL REFERENCES findings(id),
+        evidence_id INTEGER NOT NULL REFERENCES evidence(id),
+        PRIMARY KEY (finding_id, evidence_id)
+    );
+    """,
 ]
 
 
@@ -384,11 +420,13 @@ class Store:
 
     def transition(self, task_id: str, new: str, *, assigned_to: str | None = None,
                    result: dict | None = None, error: str | None = None,
-                   retry_in_s: int | None = None, actor: str = "runtime") -> dict:
+                   retry_in_s: int | None = None, actor: str = "runtime",
+                   also: Callable[[sqlite3.Connection], None] | None = None) -> dict:
+        """Change a task's status. `also` runs in the same transaction, so both happen or neither."""
         if new not in STATUSES:
             raise InvalidTransition(f"unknown status {new!r}")
-        if new == "COMPLETED" and result is None:
-            raise InvalidTransition("a task cannot be COMPLETED without a result")
+        if new in ("REVIEW", "COMPLETED") and result is None:
+            raise InvalidTransition(f"a task cannot be {new} without a result")
         old = self.get_task(task_id)["status"]
         if new not in TRANSITIONS[old]:
             raise InvalidTransition(f"{task_id}: {old} -> {new} is not allowed")
@@ -410,6 +448,8 @@ class Store:
                 raise InvalidTransition(f"{task_id}: status changed concurrently, expected {old}")
             self.audit(actor, "task.status", task_id,
                        {"from": old, "to": new, "error": error, "retry_in_s": retry_in_s}, conn=c)
+            if also:
+                also(c)
         return self.get_task(task_id)
 
     # --- plans -------------------------------------------------------------
@@ -443,7 +483,10 @@ class Store:
                                                 (plan_id,))]
             deps = c.execute("SELECT d.task_id, p.task_key FROM task_deps d JOIN tasks p ON p.id=d.depends_on"
                              " JOIN tasks t ON t.id=d.task_id WHERE t.plan_id=?", (plan_id,)).fetchall()
+            states = c.execute("SELECT f.task_id, f.state FROM findings f JOIN tasks t ON t.id=f.task_id"
+                               " AND t.attempts=f.attempt WHERE t.plan_id=? ORDER BY f.number", (plan_id,)).fetchall()
         for t in tasks:
+            t["finding_states"] = [state for tid, state in states if tid == t["id"]]  # in the order of its findings
             t["depends_on"] = sorted(k for tid, k in deps if tid == t["id"])
         return dict(plan) | {"tasks": tasks}
 
@@ -456,7 +499,8 @@ class Store:
         with self.connect() as c:
             return [dict(r) for r in c.execute(
                 "SELECT p.id, p.goal, p.created_at, COUNT(t.id) AS tasks,"
-                " SUM(t.status='COMPLETED') AS completed, SUM(t.status IN ('PENDING','ASSIGNED','RUNNING')) AS active"
+                " SUM(t.status='COMPLETED') AS completed,"
+                " SUM(t.status IN ('PENDING','ASSIGNED','RUNNING','REVIEW')) AS active"
                 " FROM plans p LEFT JOIN tasks t ON t.plan_id=p.id WHERE p.project_id=?"
                 " GROUP BY p.id ORDER BY p.created_at DESC", (project_id,))]
 
@@ -503,12 +547,22 @@ class Store:
                 " FROM tasks WHERE status IN ('ASSIGNED','RUNNING')")]
 
     def stranded_tasks(self) -> list[dict]:
-        """PENDING tasks that can never run: a dependency gave up, was cancelled or is blocked."""
+        """PENDING tasks that cannot run: a dependency gave up, was cancelled, is blocked or is held."""
         with self.connect() as c:
             return [dict(r) for r in c.execute(
                 "SELECT t.id, p.id AS dep_id, p.status AS dep_status FROM tasks t"
                 " JOIN task_deps d ON d.task_id=t.id JOIN tasks p ON p.id=d.depends_on"
-                " WHERE t.status='PENDING' AND p.status IN ('FAILED','CANCELLED','BLOCKED')")]
+                " WHERE t.status='PENDING' AND p.status IN ('FAILED','CANCELLED','BLOCKED','ESCALATED')")]
+
+    def released_tasks(self) -> list[str]:
+        """BLOCKED tasks that never ran and whose dependencies can all complete again, because the owner accepted
+        or repeated a held result. A task that ran and reported 'blocked' is not one of them."""
+        with self.connect() as c:
+            return [r["id"] for r in c.execute(
+                "SELECT t.id FROM tasks t WHERE t.status='BLOCKED' AND t.attempts=0"
+                " AND EXISTS (SELECT 1 FROM task_deps d WHERE d.task_id=t.id)"
+                " AND NOT EXISTS (SELECT 1 FROM task_deps d JOIN tasks p ON p.id=d.depends_on WHERE d.task_id=t.id"
+                "                 AND p.status IN ('FAILED','CANCELLED','BLOCKED','ESCALATED'))")]
 
     def active_count(self, plan_id: str | None = None) -> int:
         marks = ",".join("?" * len(ACTIVE))

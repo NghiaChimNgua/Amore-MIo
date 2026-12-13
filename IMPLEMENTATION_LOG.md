@@ -382,3 +382,52 @@ Checks:
 ## 2026-12-13 — Evidence of the Phase 2 live acceptance sanitized
 
 In `acceptance/phase2/evidence/cap-40s/` and `live-desktop-20261213.md`, personal machine details were replaced with placeholders: `<project>` for the absolute path of this folder and `<host>` for the local host name, as in the other evidence files that use them, and `<backups>` for the backup folder outside the project. Nothing else in these files changed: results, times, process numbers and file names are as recorded. The earlier versions remain in the Git history.
+
+## 2026-12-13 — Phase 4: Evidence Registry and quality gate
+
+Not yet reviewed and not in use. Built on the branch `phase4-evidence-quality-gate-20261213`, which starts at `5c47f20`. `PHASE4_PLAN.md` is the specification; none existed before. No change to the spend caps, the document limits, the settings, the models or the approval rules.
+
+### Built
+
+- Migration 7: `findings`, `evidence` and `finding_evidence`. It only adds tables; migrations 1 to 6 are unchanged.
+- `orchestra/quality.py`: compares each quote with its source, records findings and evidence in the transaction that changes the status, and carries out the owner's decision.
+- Worker: evidence names the findings it supports. Malformed evidence is retried like other malformed output. A complete answer is stored in `REVIEW` before it is checked.
+- `RUNNING -> COMPLETED` is no longer allowed. `REVIEW` leads only to `COMPLETED` or `ESCALATED`.
+- Worker pool: finishes interrupted checks without a new call, blocks tasks that depend on a held result, and releases them after the owner's decision.
+- `orchestra review` in Terminal, `get_evidence` over MCP (read only), and `finding_states` in `get_plan` and in the input of the api-mode report.
+- `gate.py` gained a function that lists the document units of a request. The exact request, its fingerprint and all checks before a send are built as before.
+
+### Decisions
+
+- The check uses no model. Comparing quotes is exact, free and repeatable. Whether a finding follows from its quote stays with the reader.
+- A held result is not repeated automatically, because a new attempt costs money.
+- Model knowledge passes with a label. Holding it would stop most ordinary tasks, since workers have no web access.
+- Only the owner accepts a held result, in Terminal, like the approval for document text.
+
+### Found and fixed while testing
+
+Each has a test that failed before the fix.
+
+- Extra fields in a worker's evidence (`unit_id`, `source_task_id`) were recorded as if the check had found them.
+- A locked database during the check of the last attempt turned a paid answer into `FAILED`.
+- A result that could not be checked stopped the whole worker pool.
+- Half a surrogate pair (a cut-off emoji) in an answer could not be stored. It now counts as malformed output.
+- A quote could leave out the minus sign of a number.
+- A line break in a finding could imitate a line of the review screen.
+- Found in review after the first commit: the list of held results (`orchestra review` without an ID) printed titles and errors unescaped. The shared table function now escapes control and hidden characters and joins lines, so `projects`, `plan`, `tasks`, `logs` and `usage` are covered too.
+
+### Checks (commands and results)
+
+Every test ran in a separate copy of the repository, with `ORCHESTRA_ROOT` outside the project, synthetic documents and a mock provider.
+
+- `.venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_quality.py tests/test_worker.py tests/test_database.py tests/test_orchestrator.py tests/test_conductor.py tests/test_planner.py tests/security tests/integration`: 95 passed.
+- `.venv/bin/python -B -m pytest -q -p no:cacheprovider`, run once: 431 passed, 1 failed, 2 deselected (live tests). The failure was `tests/test_tables.py`, which expected the old wording of the worker prompt. The expected text was corrected and that file run again: 54 passed. The whole suite was not run again at that point.
+- `.venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_quality.py::test_the_review_list_cannot_be_forged`, after the fix of the review list: 1 passed. It failed before the fix. Nothing else was run for that fix.
+- Final run of the whole offline suite, once, on commit `053f547`: `.venv/bin/python -B -m pytest -v -p no:cacheprovider`: 433 passed, 0 failed, 2 deselected (live tests), in 51 seconds. It used a mock provider, so it does not show how real DeepSeek answers fare at the gate.
+- Upgrade from v6: a database with rows in every table went to v7. Every row and table definition was the same afterwards, `quick_check` and `foreign_key_check` were clean, and a plan that was half done went on.
+- The simulated answers of the acceptance harness were adapted and match the new format.
+- Not run: live provider tests, recovery and acceptance harnesses, public files, mutation and stress tests.
+
+### Note for deployment
+
+The first start of the MCP server or any `orchestra` command with this code migrates the production database from v6 to v7. Back it up first, and then restart Claude Desktop, because a server that still runs the old code completes tasks without the check. Document previews that wait for approval become out of date, because the worker prompt changed; create them again.
