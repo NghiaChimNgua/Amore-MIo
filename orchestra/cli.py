@@ -31,10 +31,12 @@ def _table(rows: list[dict], cols: list[str]) -> None:
     if not rows:
         print("(none)")
         return
-    widths = {c: min(60, max(len(c), *(len(str(r.get(c, ""))) for r in rows))) for c in cols}
+    # Titles, goals and errors are untrusted: they must not run escape codes or add lines that look like rows.
+    rows = [{c: _plain(r.get(c, "")).replace("\n", " ") for c in cols} for r in rows]
+    widths = {c: min(60, max(len(c), *(len(r[c]) for r in rows))) for c in cols}
     print("  ".join(c.ljust(widths[c]) for c in cols))
     for r in rows:
-        print("  ".join(str(r.get(c, ""))[:60].ljust(widths[c]) for c in cols))
+        print("  ".join(r[c][:60].ljust(widths[c]) for c in cols))
 
 
 def cmd_init(cfg, args):

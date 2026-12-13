@@ -414,6 +414,7 @@ Each has a test that failed before the fix.
 - Half a surrogate pair (a cut-off emoji) in an answer could not be stored. It now counts as malformed output.
 - A quote could leave out the minus sign of a number.
 - A line break in a finding could imitate a line of the review screen.
+- Found in review after the first commit: the list of held results (`orchestra review` without an ID) printed titles and errors unescaped. The shared table function now escapes control and hidden characters and joins lines, so `projects`, `plan`, `tasks`, `logs` and `usage` are covered too.
 
 ### Checks (commands and results)
 
@@ -421,6 +422,7 @@ Every test ran in a separate copy of the repository, with `ORCHESTRA_ROOT` outsi
 
 - `.venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_quality.py tests/test_worker.py tests/test_database.py tests/test_orchestrator.py tests/test_conductor.py tests/test_planner.py tests/security tests/integration`: 95 passed.
 - `.venv/bin/python -B -m pytest -q -p no:cacheprovider`, run once: 431 passed, 1 failed, 2 deselected (live tests). The failure was `tests/test_tables.py`, which expected the old wording of the worker prompt. The expected text was corrected and that file run again: 54 passed. The whole suite was not run a second time.
+- `.venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_quality.py::test_the_review_list_cannot_be_forged`, after the fix of the review list: 1 passed. It failed before the fix. Nothing else was run for that fix.
 - Upgrade from v6: a database with rows in every table went to v7. Every row and table definition was the same afterwards, `quick_check` and `foreign_key_check` were clean, and a plan that was half done went on.
 - The simulated answers of the acceptance harness were adapted and match the new format.
 - Not run: live provider tests, recovery and acceptance harnesses, public files, mutation and stress tests.

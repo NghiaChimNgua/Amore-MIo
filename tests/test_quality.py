@@ -253,6 +253,19 @@ def test_review_in_the_terminal(store, run, monkeypatch, capsys):
         assert store.get_task(task["id"])["status"] == status
 
 
+def test_the_review_list_cannot_be_forged(store, project, capsys):
+    fake = "\x1b[2J\nTASK-fake  fake row"
+    task = store.create_task(project["id"], f"title{fake}", "x", mode="desktop")
+    for status in ("ASSIGNED", "RUNNING", "ESCALATED"):
+        store.transition(task["id"], status, error=f"error{fake}")
+    assert cli.main(["review"]) == 0
+    out = capsys.readouterr().out
+    assert [ch for ch in out if not ch.isprintable() and ch != "\n"] == []
+    header, row = out.splitlines()  # one held task, so one row
+    assert header.startswith("id") and row.startswith(task["id"])
+    assert "title<U+001B>[2J TASK-fake" in row and "error<U+001B>[2J TASK-fake" in row
+
+
 @pytest.mark.anyio
 async def test_mcp_shows_the_registry_but_cannot_decide(store, run, deepseek):
     task = run(a=("", [], answer(["f"], [])))["a"]
