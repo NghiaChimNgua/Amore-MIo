@@ -2,7 +2,7 @@
 
 A personal multi-agent research runtime for macOS. Claude Opus conducts. DeepSeek workers execute delegated tasks. A local Python runtime keeps every project, task, result, token count and cost in SQLite, independent of any chat history.
 
-**Status: Phases 1–2 (core infrastructure, agent orchestration), Phase 3.1 (local document import and extraction), Phase 3.2 (local OCR), Phase 3.3 (local extraction of tables and charts), Phase 3.0 (approval for document text, and hard daily spend caps for every billable call), Phase 4 (evidence registry and quality gate) and Phase 5 (cost tuning: DeepSeek's off-peak rate).** Working today: persistent storage, both provider adapters, the Claude Desktop MCP server, mode switching, Keychain secrets, health checks, plans with task dependencies, a parallel worker pool with retry and crash recovery, the api-mode conductor, the CLI, local import and text extraction for PDF, DOCX, XLSX and PPTX, local OCR for scanned PDF pages, JPEG and PNG, tables with rows and columns from PDFs and scans, chart values from Office files, a local check of the evidence for every finding, and 488 offline tests. Not built yet: the last part of Phase 3 (reading charts that exist only as a picture) and Phases 6–7 (dashboard, benchmarks).
+**Status: Phases 1–2 (core infrastructure, agent orchestration), Phase 3.1 (local document import and extraction), Phase 3.2 (local OCR), Phase 3.3 (local extraction of tables and charts), Phase 3.0 (approval for document text, and hard daily spend caps for every billable call), Phase 4 (evidence registry and quality gate), Phase 5 (cost tuning: DeepSeek's off-peak rate) and Phase 6 (local dashboard, without a start at login).** Working today: persistent storage, both provider adapters, the Claude Desktop MCP server, mode switching, Keychain secrets, health checks, plans with task dependencies, a parallel worker pool with retry and crash recovery, the api-mode conductor, the CLI, local import and text extraction for PDF, DOCX, XLSX and PPTX, local OCR for scanned PDF pages, JPEG and PNG, tables with rows and columns from PDFs and scans, chart values from Office files, a local check of the evidence for every finding, a read-only status page in the browser, and 537 offline tests. Not built yet: the last part of Phase 3 (reading charts that exist only as a picture) and Phase 7 (benchmarks).
 
 ## Requirements
 
@@ -94,12 +94,29 @@ uv run orchestra review TASK-xxxxxxxx # one task's findings and evidence; for a 
 uv run orchestra work                 # run queued tasks from the terminal until none are left
 uv run orchestra tasks PRJ-xxxxxxxx --status FAILED
 uv run orchestra logs -n 30        # audit log and every cloud call
+uv run orchestra dashboard         # a read-only status page on this Mac, until Ctrl-C (see below)
 uv run orchestra usage             # tokens and estimated cost per model, today's cap, spent, reserved and remaining per project, and the rate now
 uv run orchestra ask --project PRJ-xxxxxxxx "Explain bullwhip effect in 3 lines"   # one DeepSeek call, logged
 uv run orchestra ask --project PRJ-xxxxxxxx --provider claude "..."                # api mode only
 ```
 
 `health` exits non-zero when a check fails, so scripts can use it.
+
+## Dashboard (local, read only)
+
+```bash
+uv run orchestra dashboard              # then open http://127.0.0.1:8765/ in a browser
+uv run orchestra dashboard --port 8800  # if 8765 is in use
+```
+
+One page shows what waits for your decision, today's spend caps, the tasks by status, the projects, the latest tasks and cloud calls, and the usage totals. Reload it to update it.
+
+- **It only reads.** It has no buttons, cannot write to the database and calls no provider. Decide in Terminal, with the commands that the page shows.
+- **It shows ids, not names.** Names, titles, goals, answers, error texts, file names and document text are left out, because they can repeat a document. `uv run orchestra projects` lists the names.
+- **Only this Mac can open it**, and no option changes that. It has no login: while it runs, every program and user account on this Mac can read it. Ctrl-C stops it.
+- It is separate from Claude Desktop and the MCP server. Either can run without the other.
+
+`PHASE6_PLAN.md` has the rules and the limits, and says why it does not start at login.
 
 ## How a plan runs
 
@@ -238,7 +255,7 @@ Back up by copying `storage/` while no `orchestra` process is writing.
 ## Tests
 
 ```bash
-uv run pytest                 # 488 offline tests, no network, no cost
+uv run pytest                 # 537 offline tests, no network, no cost
 uv run pytest -m live         # real DeepSeek and Claude calls (a few cents); needs keys
 ```
 
@@ -254,6 +271,7 @@ orchestra/
   secrets.py             env var, then macOS Keychain
   database.py            SQLite schema, migrations, task state machine, atomic claiming
   health.py              health checks
+  dashboard.py           read-only status page on the loopback address
   planner.py             plan validation (dependency graph), submit, wait, cancel
   orchestrator.py        worker pool: parallel runs, blocking, crash recovery
   conductor.py           api mode: Claude plans, workers run, Claude synthesises
