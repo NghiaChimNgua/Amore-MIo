@@ -1,6 +1,6 @@
 # Phase 4.1 plan: findings that do not follow from their quote
 
-**Status: option B is built, not merged and not in use yet. Everything else here is a design.** `benchmarks/claims.py` reproduces the problem offline.
+**Status: option B is built, reviewed, merged in PR #11, and active since 2026-12-14. Everything else here is a design.** `benchmarks/claims.py` reproduces the problem offline.
 
 ## The problem
 
