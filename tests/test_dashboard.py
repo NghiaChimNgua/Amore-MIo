@@ -6,6 +6,7 @@ import hashlib
 import http.client
 import ipaddress
 import os
+import pty
 import re
 import subprocess
 import sys
@@ -316,6 +317,25 @@ def test_the_command_changes_no_file(root, store, filled, monkeypatch, capsys):
     assert files(root) == before  # no log file either
 
 
+@pytest.mark.parametrize("terminal", [True, False])
+def test_the_command_opens_the_browser_only_for_a_person_in_terminal(store, monkeypatch, capsys, terminal):
+    opened = []
+
+    def run(command, **kwargs):
+        host, port = re.fullmatch(r"http://(.*):(\d+)/", command[1]).groups()
+        http.client.HTTPConnection(host, int(port), timeout=5).connect()  # it already listens, so no error page
+        opened.append(command)
+
+    def stop(server):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(cli.subprocess, "run", run)
+    monkeypatch.setattr(dashboard.ThreadingHTTPServer, "serve_forever", stop)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: terminal)
+    assert cli.main(["dashboard", "--port", "0"]) == 130
+    url = re.search(r"http://\S+", capsys.readouterr().out).group(0)
+    assert opened == ([["/usr/bin/open", url]] if terminal else [])
+
+
 def test_the_command_stops_when_there_is_no_database(root, capsys):
     before = files(root)
     assert cli.main(["dashboard"]) == 1
@@ -324,8 +344,10 @@ def test_the_command_stops_when_there_is_no_database(root, capsys):
 
 
 def test_the_command_stops_when_the_port_is_in_use(store, serve, capsys):
-    assert cli.main(["dashboard", "--port", str(serve().port)]) == 1
-    assert "--port" in capsys.readouterr().err
+    port = serve().port
+    assert cli.main(["dashboard", "--port", str(port)]) == 1
+    error = capsys.readouterr().err
+    assert f"already running? Then open http://127.0.0.1:{port}/" in error and "--port" in error
 
 
 @pytest.mark.parametrize("port", ["-1", "80", "65536", "x"])
@@ -353,3 +375,88 @@ def test_the_real_command_in_its_own_process(root, store, filled):
         _, errors = process.communicate(timeout=10)
         watchdog.cancel()
     assert errors == "" and files(root) == before
+
+
+# --- stopping it -----------------------------------------------------------------
+
+QUIT = "To stop the dashboard, type q and press Return."
+
+
+@pytest.mark.parametrize("typed, code", [(["q"], 0), ([" Q "], 0), (["", "quit", "q"], 0),
+                                         ([KeyboardInterrupt], 130), ([EOFError], 130)])  # Control-C, Control-D
+def test_q_stops_the_server_and_control_c_still_does(root, store, filled, monkeypatch, capsys, typed, code):
+    before, rows_before, keys, address, limits = files(root), content(store), iter(typed), [], []
+    create = dashboard.server
+
+    def server(cfg, port):
+        s = create(cfg, port)
+        address.append(s.server_address)
+        limits.append(threading.Timer(10, s.shutdown))  # so that a command that does not stop cannot hold the suite
+        limits[0].start()
+        return s
+
+    def line():
+        c = http.client.HTTPConnection(*address[0], timeout=5)
+        c.request("GET", "/")
+        assert c.getresponse().status == 200  # it serves until q, also after anything else that is typed
+        c.close()
+        key = next(keys)
+        if isinstance(key, str):
+            return key
+        raise key
+    monkeypatch.setattr(dashboard, "server", server)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", line)
+    result = cli.main(["dashboard", "--port", "0"])
+    limits[0].cancel()
+    out = capsys.readouterr().out
+    assert result == code and out.count(QUIT) == len(typed) and "Control-C also works" in out  # once at the start, and after a wrong line
+    with pytest.raises(ConnectionRefusedError):
+        http.client.HTTPConnection(*address[0], timeout=5).connect()
+    assert next(keys, None) is None and files(root) == before and content(store) == rows_before
+
+
+def test_typing_q_and_return_ends_the_real_command(root, store, filled):
+    before, rows_before = files(root), content(store)
+    env = {"ORCHESTRA_ROOT": str(root), "PATH": os.environ["PATH"], "HOME": str(root)}
+    keyboard, terminal = pty.openpty()
+    process = subprocess.Popen([ORCHESTRA, "dashboard", "--port", "0"], env=env, text=True, stdin=terminal,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)  # no terminal, so no browser opens
+    watchdog = threading.Timer(30, process.kill)  # so that a command that hangs cannot hold the suite
+    watchdog.start()
+    try:
+        start = [process.stdout.readline() for _ in range(3)]
+        port = int(re.search(r"http://127\.0\.0\.1:(\d+)/", start[0]).group(1))
+        assert QUIT in start[2]
+        os.write(keyboard, b"x\r")  # the Return key sends \r
+        assert QUIT in process.stdout.readline()
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        c.request("GET", "/")
+        assert filled["held"] in c.getresponse().read().decode()
+        c.close()
+        os.write(keyboard, b"q\r")
+        _, errors = process.communicate(timeout=10)
+    finally:
+        watchdog.cancel()
+        process.kill()
+        process.wait(timeout=10)
+        os.close(keyboard)
+        os.close(terminal)
+    assert process.returncode == 0 and errors == ""
+    with pytest.raises(ConnectionRefusedError):
+        http.client.HTTPConnection("127.0.0.1", port, timeout=5).connect()
+    assert files(root) == before and content(store) == rows_before
+
+
+def test_without_a_keyboard_the_command_does_not_wait_for_q(store, monkeypatch, capsys):
+    def stop(server):
+        raise KeyboardInterrupt
+
+    def no_input():
+        raise AssertionError("there is no keyboard to read")
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    monkeypatch.setattr("builtins.input", no_input)
+    monkeypatch.setattr(dashboard.ThreadingHTTPServer, "serve_forever", stop)
+    assert cli.main(["dashboard", "--port", "0"]) == 130
+    out = capsys.readouterr().out
+    assert QUIT not in out and "Control-C stops the dashboard." in out

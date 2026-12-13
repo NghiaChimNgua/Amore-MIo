@@ -519,7 +519,7 @@ What the page cannot attribute:
 
 ## 2026-12-14 — Phase 6: local dashboard
 
-Built on the branch `phase6-dashboard-20261214`, which starts at `c7e8976`. Not merged and not in use. `PHASE6_PLAN.md` is the specification; none existed before. No change to the models, effort, workers, retries, caps, exchange rate, document limits, approval rules, prices, settings, dependencies, schema or MCP tools.
+Merged into `main` as `da21215` (pull request #7) and in use since 2026-12-14; see the deployment below. Built on the branch `phase6-dashboard-20261214`, which starts at `c7e8976`. `PHASE6_PLAN.md` is the specification; none existed before. No change to the models, effort, workers, retries, caps, exchange rate, document limits, approval rules, prices, settings, dependencies, schema or MCP tools.
 
 ### Built
 
@@ -553,3 +553,26 @@ Every test ran in a separate copy of the repository, with `ORCHESTRA_ROOT` outsi
 ### Note for deployment
 
 There is no migration and no new dependency. The dashboard is a separate command, so it works after the project folder is updated; Claude Desktop does not need a restart for it.
+
+### Deployment and first use (2026-12-14)
+
+- The project folder went from `c7e8976` to `main` at `da21215`. The database file did not change, and Claude Desktop and its servers kept running.
+- The page was opened on the production data. It showed the expected projects, tasks and calls, a dash for the tasks from before Phase 4, and nothing that waits for the owner.
+- The owner reported that the command "did not work", although the server ran and the page answered. The likely reason, which was not confirmed: the command printed the address, did not open it, and then waited.
+
+### The command opens the page and stops with q (2026-12-14)
+
+Built on the branch `phase6-open-browser-20261214`.
+
+- `orchestra dashboard` opens the page in the default browser with macOS's own `open`. It does so only when its output is a terminal, so tests and scripts open no window.
+- Typing `q` and Return in its Terminal window stops the dashboard, with exit code 0. Control-C still works, with exit code 130. Anything else that is typed only repeats the instruction. Without a keyboard, for example in a script, the command does not wait for `q`.
+- The main thread reads the keyboard and a second thread runs the server, because Python's `shutdown()` must not be called from the thread that serves. Control-C also arrives in the main thread, so both ways to stop end in the same place.
+- If the port is in use, the command asks whether the dashboard already runs and names the address.
+
+Checks, all on temporary roots with made-up data:
+
+- The tests for both changes failed before the code existed (3 for the browser, 7 for `q`) and pass with it. Two of them use the real command in its own process: one with a terminal as its keyboard, on which `q` and Return are typed.
+- `.venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_dashboard.py tests/test_health_cli.py tests/test_database.py tests/security tests/integration`: 82 passed.
+- The whole offline suite, run once with a limit of 10 minutes: 546 passed, 0 failed, 2 deselected (live tests), in 59 seconds. After this run only documentation and one code comment changed.
+- Real browser: `uv run orchestra dashboard --port 8790` in a zsh on its own terminal. macOS opened the printed address in Safari, the default browser, and the page showed all its sections. A wrong word repeated the instruction, and `q` stopped the server. The keys came from a test program, not from a person at the keyboard.
+- The recorded file, database and network actions of these runs named only the temporary root and the loopback address. The temporary database did not change.

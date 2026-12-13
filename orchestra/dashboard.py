@@ -199,6 +199,7 @@ def server(cfg: config.Config, port: int) -> ThreadingHTTPServer:
     try:
         s = ThreadingHTTPServer((HOST, port), Handler)
     except OSError as e:
-        raise ValueError(f"cannot listen on {HOST}:{port}: {e.strerror}. Choose another port with --port.") from None
+        raise ValueError(f"cannot listen on {HOST}:{port}: {e.strerror}. Is the dashboard already running? Then open"
+                         f" http://{HOST}:{port}/ in a browser. If not, choose another port with --port.") from None
     s.root, s.hosts = cfg.root, {f"{name}:{s.server_port}" for name in (HOST, "localhost")}
     return s

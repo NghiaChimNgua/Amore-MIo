@@ -2,7 +2,7 @@
 
 The earlier documents name Phase 6 but do not specify it. `README.md` says "dashboard", `IMPLEMENTATION_LOG.md` says that launchd "arrives with the dashboard", and `orchestra/database.py` was written so that a dashboard in another process can read the database. This file is the specification.
 
-**Status: built on a branch, not merged and not in use.** Tests use isolated folders and made-up data.
+**Status: built, merged (pull request #7) and in use since 2026-12-14.** Tests use isolated folders and made-up data. The page was opened once on the production data and showed the expected projects, tasks and calls.
 
 ## Goal
 
@@ -23,7 +23,8 @@ The page only reads. Every decision stays in Terminal, where it is today.
 
 In scope:
 
-- `orchestra dashboard`, a command that serves one page on `http://127.0.0.1:8765/` until Ctrl-C.
+- `orchestra dashboard`, a command that serves one page on `http://127.0.0.1:8765/`. Started in Terminal, it also opens the page in the default browser.
+- A simple way to stop it: type `q` in its Terminal window and press Return. Control-C also works. Command-C is not used, because it copies text in Terminal.
 - A store that cannot write (`ReadOnlyStore` in `orchestra/database.py`), with the queries the command line already uses.
 
 Not in scope:
@@ -71,7 +72,10 @@ It does not show names, descriptions, goals, titles, task keys, instructions, co
 |---|---|
 | No database yet | The command stops with a message. Nothing is created |
 | The database has another schema version | The command stops with a message. Nothing is upgraded |
-| The port is in use | The command stops and names `--port` |
+| The port is in use, for example because the dashboard already runs | The command stops, and names the address to open and `--port` |
+| The browser does not open | The server runs, and the address is in the Terminal window |
+| Something other than `q` is typed | The server goes on, and the command repeats how to stop it |
+| The command runs without a keyboard, for example from a script | It does not wait for `q`. Control-C or ending the process stops it |
 | The database or a configuration file becomes unreadable later | 503 with a fixed text. The next reload tries again |
 | A cap or the exchange rate is invalid | The page shows the same message as `orchestra usage` in that row |
 | Claude Desktop or the MCP server stops | The page goes on, because it reads the database file |
@@ -111,11 +115,12 @@ Point 4 cannot be tested here without changing the Mac that runs the production 
 
 ## Known limits
 
-- **There is no login.** Every program and every user account on this Mac can open the page while it runs. It shows ids, states, times, models and costs, no content. Stop it with Ctrl-C when you do not need it.
+- **There is no login.** Every program and every user account on this Mac can open the page while it runs. It shows ids, states, times, models and costs, no content. Stop it with `q` and Return when you do not need it.
 - The page is a picture of one moment. The sections are read one after another, so a task that changes in between can appear in two states.
 - A preview can be out of date, for example after a price change. The page does not check this, because the check reads the document text. `orchestra approve` says so.
 - While nothing else has the database open, reading it can leave SQLite's helper files (`orchestra.db-wal`, empty, and `orchestra.db-shm`) next to it. They hold no changes. The next program that writes removes them.
 - Costs are the same estimates as in `orchestra usage`, not the provider's bill.
+- Started in the background of a Terminal window with `&`, the command is suspended by the shell, because it waits for `q`. Give it no keyboard in that case: `uv run orchestra dashboard < /dev/null &`.
 
 ## For the owner
 
