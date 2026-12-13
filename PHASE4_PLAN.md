@@ -2,7 +2,7 @@
 
 The earlier documents name Phase 4 in a few places but do not specify it. This file is the specification.
 
-**Status: built and tested with synthetic documents and a mock provider; not yet reviewed and not in use.** The production database is still at schema v6. No real DeepSeek answer has gone through the gate yet.
+**Status: built, reviewed, merged (pull request #2) and in use since 2026-12-13.** The production database is at schema v7. Tests use synthetic documents and a mock provider. One real DeepSeek answer, to an easy task on made-up text, has gone through the gate and was labelled correctly.
 
 ## Goal
 
@@ -105,7 +105,7 @@ A new attempt adds rows and keeps the earlier ones. Results from before migratio
 - A finding that something is missing from a document ("no termination clause") has no quote. It is held, or `unverified` if the worker names model knowledge as its source.
 - A worker can also name model knowledge for something it read in the document. The finding then passes as `unverified`, not as `sourced`.
 - A quote that joins several document units, for example two OCR lines, is held.
-- **How often real answers are held is not known.** The worker prompt asks for numbers, exact quotes and source names; DeepSeek has not been tried with it. If many good answers are held, the prompt needs work, not the check.
+- **How often real answers are held is not known.** The worker prompt asks for numbers, exact quotes and source names. DeepSeek followed it in the one real task so far, with a short text as `context`. Documents, scans, results of earlier tasks and held results have only been tested with mock answers. If many good answers are held, the prompt needs work, not the check.
 - Only answers that the worker calls complete are recorded. `partial`, `blocked` and `failed` answers are kept with the task as before, without registry rows.
 - The worker of a dependent task does not see the states of the findings it receives. Its own evidence still gets them.
 - `orchestra review` refuses input that is not typed in a terminal. It cannot tell the owner from another person or program with a terminal on this Mac.

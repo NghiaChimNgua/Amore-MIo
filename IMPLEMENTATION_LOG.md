@@ -385,7 +385,7 @@ In `acceptance/phase2/evidence/cap-40s/` and `live-desktop-20261213.md`, persona
 
 ## 2026-12-13 — Phase 4: Evidence Registry and quality gate
 
-Not yet reviewed and not in use. Built on the branch `phase4-evidence-quality-gate-20261213`, which starts at `5c47f20`. `PHASE4_PLAN.md` is the specification; none existed before. No change to the spend caps, the document limits, the settings, the models or the approval rules.
+Reviewed, merged into `main` as `7052ad1` (pull request #2) and in use since 2026-12-13; see the deployment below. Built on the branch `phase4-evidence-quality-gate-20261213`, which starts at `5c47f20`. `PHASE4_PLAN.md` is the specification; none existed before. No change to the spend caps, the document limits, the settings, the models or the approval rules.
 
 ### Built
 
@@ -431,3 +431,21 @@ Every test ran in a separate copy of the repository, with `ORCHESTRA_ROOT` outsi
 ### Note for deployment
 
 The first start of the MCP server or any `orchestra` command with this code migrates the production database from v6 to v7. Back it up first, and then restart Claude Desktop, because a server that still runs the old code completes tasks without the check. Document previews that wait for approval become out of date, because the worker prompt changed; create them again.
+
+### Deployment (2026-12-13)
+
+- Before: 5 tasks, all `COMPLETED`, and no document preview waiting for approval.
+- Backup with SQLite's backup function: `storage/backups/orchestra-pre-migration7-20261213-202450.db`. Its content was the same as production when it was made and again right before the upgrade. It is on the same disk as the database.
+- The upgrade was first done on a copy of the backup.
+- The project folder was switched to `main` at `7052ad1`, and `orchestra health` then upgraded production from v6 to v7. All 318 lines of the v6 dump were still there afterwards; only the three new tables were added. `integrity_check` and `foreign_key_check` were clean.
+- The owner restarted Claude Desktop. Both old servers were gone, the new ones offered `get_evidence`, and all 9 health checks were OK over MCP.
+
+### First real answer (2026-12-13)
+
+One paid DeepSeek task, sent through the live MCP server with a short made-up text as `context`. It asked for three facts from the text and one general fact that the text does not explain.
+
+- `COMPLETED` on the first attempt, through `REVIEW`. Finding states: `sourced`, `sourced`, `sourced`, `unverified`, as expected.
+- All three quotes were in the text character for character, including a minus sign and Vietnamese accents. The fourth finding named model knowledge as its source.
+- 831 input and 1,533 output tokens, 16.6 s, about $0.0072.
+- A search of the audit log for three phrases of the text found none.
+- Not shown by this test: documents, scans, evidence from earlier tasks, a held result and the owner's decision on it, and how often harder material is held.

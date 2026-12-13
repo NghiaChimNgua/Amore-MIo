@@ -4,8 +4,8 @@
 
 | Part | State |
 |---|---|
-| 3.1 Local intake and digital text extraction | Built, committed (`4505496`) and in use. Production is at schema v6 |
-| 3.0 Data and cost gates | Built, reviewed and committed (`11fbe04`). Tested with synthetic files and mock providers only. The owner set the document limits and the daily provider caps on 2026-12-13. In force: the production server runs with the gate and the caps on schema v6 |
+| 3.1 Local intake and digital text extraction | Built, committed (`4505496`) and in use. Production is at schema v7 |
+| 3.0 Data and cost gates | Built, reviewed and committed (`11fbe04`). Tested with synthetic files and mock providers only. The owner set the document limits and the daily provider caps on 2026-12-13. In force: the production server runs with the gate and the caps on schema v7 |
 | 3.2 Scanned documents and images (OCR) | Built, reviewed and committed (`39555e9`). One live smoke import worked; 33 of its 196 regions need a check against the original |
 | 3.3 Complex tables, charts and analysis handoff | Local part built, reviewed and committed (`f85b1e6`, with the review fixes `0bcd73f` and `8f701e8`). Tested with generated and public sample files only. Sending a picture to a cloud vision model is not built: the owner asked for local extraction only |
 
