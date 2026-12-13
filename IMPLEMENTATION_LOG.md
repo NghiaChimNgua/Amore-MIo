@@ -506,9 +506,13 @@ One paid DeepSeek task, sent through the live MCP server with a short made-up te
 
 The owner signed in to DeepSeek's usage page, and it was read without a provider call. It shows requests, tokens and charges per hour, not per call.
 
-- The hour of the real call above holds one request: `deepseek-v4-pro`, 756 uncached, 0 cached and 810 output tokens, the same as in the ledger. The charge was CNY 0.014337, exactly the off-peak price of V4-Pro in yuan. The ledger's $0.002103 is CNY 0.014341 at 6.82, which is 0.03% more.
+- The hour of the real call above holds exactly one request: `deepseek-v4-pro`, 756 uncached, 0 cached and 810 output tokens, the same as in the ledger. This is a strong match, although the page does not identify the call. The charge was CNY 0.014337, exactly the off-peak price of V4-Pro in yuan. The ledger's $0.002103 is CNY 0.014341 at 6.82, which is 0.03% more.
 - At V4.1-Flash prices it would have been CNY 0.0040, and at the full V4-Pro price CNY 0.0287. So the Flash prices from DeepSeek's news of 2026-09-10 were not applied.
-- The 10 requests of that day until about 22:00 local time cost CNY 0.5187 together. The charge of every hour is exactly the off-peak price of V4-Pro, including 3,200 cached tokens.
-- A call that was cut off that morning during the Phase 2 acceptance test was billed at about CNY 0.097: the charge of its hour without the two finished calls. The ledger holds CNY 1.76 for it, so the reservation was on the safe side.
-- Two of the 10 requests are not in the production ledger. They used the same API key, and their origin was not checked. The caps do not count such calls.
+- In every hour with usage that day, until about 22:00 local time, the charge is exactly the off-peak price of V4-Pro for the tokens on the page, cached tokens included.
 - Not shown: charges in peak hours, since that day was a Sunday, and which model answered behind the name `deepseek-v4-pro`.
+
+What the page cannot attribute:
+
+- **Verified total and remainder.** The hour from 09:00 to 10:00 local time was charged CNY 0.267 for three requests. The ledger has two completed calls in that hour, and their tokens cost CNY 0.170 at the off-peak price. The arithmetic remainder is CNY 0.097.
+- **Interrupted call: cost unknown.** The call that was interrupted during the Phase 2 acceptance test started in that hour. With it, the ledger also has three calls in that hour, but equal numbers do not prove that they are the same three requests. The remainder may or may not be its cost. The call keeps its reservation of CNY 1.76, which is more than the charge for the whole hour.
+- **Requests outside the ledger.** On the same day, the same API key had requests that are not in the production ledger. Their origin has not been identified. A matching key and hour are therefore not enough to assign a charge to a call. The daily caps do not count such requests.

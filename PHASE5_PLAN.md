@@ -2,7 +2,7 @@
 
 The earlier documents name Phase 5 but do not specify it. The only concrete item is "exact off-peak pricing" (`IMPLEMENTATION_LOG.md`, Phase 1); the budgets once planned here were built in Phase 3.0. This file is the specification.
 
-**Status: built, merged (pull request #4) and in use since 2026-12-13.** Tests use mock providers. One real DeepSeek call, outside peak hours and without cached input, was recorded at half price, as expected. DeepSeek's usage page shows the same charge.
+**Status: built, merged (pull request #4) and in use since 2026-12-13.** Tests use mock providers. One real DeepSeek call, outside peak hours and without cached input, was recorded at half price, as expected. DeepSeek's usage page shows the same charge for an hour whose only request has the same token counts.
 
 ## Goal
 
@@ -78,7 +78,7 @@ What the pages leave open, and what the runtime does:
 
 - **This does not lower DeepSeek's bill.** It corrects the count. Off-peak, a project can now do up to twice as much work before the cap stops it, so its real spending can come closer to CNY 20.
 - **The half price depends on this file being right.** If DeepSeek ends the discount or moves its peak hours, off-peak calls count too low, by up to half, until `config/models.yaml` is changed. The same holds for any price rise. Check the page when DeepSeek announces new prices.
-- The costs are estimates. They were compared with DeepSeek's usage page once, for 2026-12-13, a Sunday (`IMPLEMENTATION_LOG.md`, Phase 5). No charge in peak hours has been compared, and no real call in or across peak hours, or with cached input, has been recorded with this code yet.
+- The costs are estimates. They were compared with DeepSeek's usage page once, for 2026-12-13, a Sunday (`IMPLEMENTATION_LOG.md`, Phase 5). The page shows hourly totals, and the same API key had requests that are not in the ledger, so it does not prove the cost of a single call. No charge in peak hours has been compared, and no real call in or across peak hours, or with cached input, has been recorded with this code yet.
 - A call near or across peak hours, or in peak hours on a Chinese public holiday, can count at up to twice its real cost.
 - The ledger does not store which rate was used. It follows from the start time, the duration and the tokens of the call.
 - Costs recorded before Phase 5 stay at the peak price, so totals in `orchestra usage` mix both.
