@@ -373,6 +373,8 @@ Each scanned page had limits of its own: 2 s to find its grids and 3 s to rebuil
 
 Checks:
 
-- New test with four scanned pages, a digital page and a simulated slow table step: it failed on `f85b1e6` and passes now.
+- New test with four scanned pages, a digital page and a simulated slow table step: passed.
+- Old behaviour, shown once by hand: a draft of this test ran against the code of `f85b1e6` with `raising=False`, because that code has no `SCANS_TABLES_S`. The slow step was called on all four pages and stopped after 3.0 s each, 12.0 s in all, so the draft failed on the time spent. The committed test cannot show this: on `f85b1e6` it stops at the missing setting, before any page is read.
+- Follow-up to the test: it could pass without any call of the slow step. It now requires exactly one call, which uses up the budget, and checks the OCR text and page text of the pages read after it.
 - `uv run pytest -q -p no:cacheprovider`: 394 passed, 2 deselected (live tests), run once.
 - Not repeated: the comparison with public files, the accuracy and timing measurements, and the test with protections disabled.

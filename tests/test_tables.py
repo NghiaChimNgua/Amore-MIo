@@ -366,14 +366,16 @@ def test_slow_scanned_pages_share_one_time_budget(extract, monkeypatch):
         finally:
             spent.append(time.monotonic() - started)
     monkeypatch.setattr(tables, "read_scan", slow)
-    monkeypatch.setattr(extraction, "SCANS_TABLES_S", 1)
+    monkeypatch.setattr(extraction, "SCANS_TABLES_S", 2)
     scan = scanned(draw_table(Scanned()).picture)
     doc = extract("s.pdf", merged_pdf(scan, scan, scan, scan, draw_table(Digital()).save()))
-    assert sum(spent) < 1.5 and len(spent) < 4  # the rest was not even started
-    for page in range(1, 5):
+    assert len(spent) == 1 and 1 < spent[0] < 2.5  # it ran on page 1, used up the budget, and never started again
+    for page in range(1, 5):  # pages 2 to 4 were read after that
         texts = [json.loads(u["content"])["text"] for u in doc["units"] if u["locator"].startswith(f"page:{page}/region:")]
         assert {"Freight", "2,640"} <= set(texts)
-    assert [u["locator"] for u in doc["units"] if u["unit_type"] == "page_text"] == [f"page:{n}" for n in range(1, 6)]
+    pages = {u["locator"]: u for u in doc["units"] if u["unit_type"] == "page_text"}
+    assert list(pages) == [f"page:{n}" for n in range(1, 6)] and "Freight" in pages["page:5"]["content"]
+    assert all("see the OCR regions" in pages[f"page:{n}"]["warnings"][0] for n in range(1, 5))
     assert found(doc) == {"page:5/table:1": ROWS}  # looked for last, when all text is there
     assert ("Scans on which tables were not looked for, or only in part, because it took too long:"
             " page:1, page:2, page:3, page:4.") in doc["warnings"]
