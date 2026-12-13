@@ -516,3 +516,40 @@ What the page cannot attribute:
 - **Verified total and remainder.** The hour from 09:00 to 10:00 local time was charged CNY 0.267 for three requests. The ledger has two completed calls in that hour, and their tokens cost CNY 0.170 at the off-peak price. The arithmetic remainder is CNY 0.097.
 - **Interrupted call: cost unknown.** The call that was interrupted during the Phase 2 acceptance test started in that hour. With it, the ledger also has three calls in that hour, but equal numbers do not prove that they are the same three requests. The remainder may or may not be its cost. The call keeps its reservation of CNY 1.76, which is more than the charge for the whole hour.
 - **Requests outside the ledger.** On the same day, the same API key had requests that are not in the production ledger. Their origin has not been identified. A matching key and hour are therefore not enough to assign a charge to a call. The daily caps do not count such requests.
+
+## 2026-12-14 — Phase 6: local dashboard
+
+Built on the branch `phase6-dashboard-20261214`, which starts at `c7e8976`. Not merged and not in use. `PHASE6_PLAN.md` is the specification; none existed before. No change to the models, effort, workers, retries, caps, exchange rate, document limits, approval rules, prices, settings, dependencies, schema or MCP tools.
+
+### Built
+
+- `orchestra dashboard` serves one read-only page on `127.0.0.1` until Ctrl-C: decisions that wait for the owner, spend caps, tasks by status, projects, latest tasks, latest cloud calls and usage.
+- `ReadOnlyStore` in `orchestra/database.py`: the existing queries on connections that SQLite does not let write. It refuses a missing database and another schema version, and changes neither.
+- The page has ids, states, counts, times, models and costs only. It has no names, no text from a model or a document, no form and no script.
+- A request under another host name, for another path or with another method gets no data.
+
+### Decisions
+
+- Python's own `http.server`, so no new dependency. One page without parameters, so there is no input to check.
+- The normal `Store` upgrades a database when it opens one, the health checks read the Keychain, and every other command opens `storage/orchestra.log`. The dashboard uses none of the three.
+- **launchd is not included.** The line about it in Phase 1 is the only one in the project. It does not say what starts, when, or how it is removed, and its life cycle cannot be tested apart from the login session that runs the production servers. `PHASE6_PLAN.md` lists what a follow-up needs.
+
+### Found and fixed while testing
+
+- Tasks without checked findings, for example from before Phase 4, showed 0 sourced, 0 unverified and 0 unsupported. They now show a dash.
+
+### Checks (commands and results)
+
+Every test ran in a separate copy of the repository, with `ORCHESTRA_ROOT` outside the project, temporary databases and made-up data. No provider was called. Nothing read or changed the production database, and Claude Desktop was not restarted.
+
+- The new tests were run against an empty page and a store that can write: 40 failed, 9 passed. The 9 check things that an empty page also fulfils, for example that `POST` is refused.
+- `.venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_dashboard.py tests/test_database.py tests/test_health_cli.py tests/test_budget.py tests/test_quality.py tests/security tests/integration`: 214 passed.
+- `.venv/bin/python -B -m pytest -v -p no:cacheprovider -o faulthandler_timeout=120`, the whole offline suite, run once with a limit of 10 minutes for all its processes: 537 passed, 0 failed, 2 deselected (live tests), in 58 seconds. Only documentation changed after this run.
+- Seven safety rules were each broken once in a throwaway copy: the read-only connection, escaping, the host check, the loopback address, the fixed error text, the missing names and the missing log file. A test failed each time.
+- The real command ran on a folder with made-up data. It listened on `127.0.0.1` only, a connection to this Mac's network address was refused, and Ctrl-C ended it without an error. The page was looked at in a wide and a narrow window, in light and dark mode.
+- Ten seconds of pages while another process wrote: 1,275 pages and 8,131 writes without an error; the slowest page took 93 ms.
+- Not run: live, acceptance and recovery tests. Not tested: a start at login, other browsers than the one in the Claude app, and the page on the production database.
+
+### Note for deployment
+
+There is no migration and no new dependency. The dashboard is a separate command, so it works after the project folder is updated; Claude Desktop does not need a restart for it.

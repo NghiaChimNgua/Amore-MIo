@@ -1,6 +1,6 @@
 """SQLite persistence: the single source of truth for project state.
 
-One connection per operation, so the MCP server (threads), the CLI and a future
+One connection per operation, so the MCP server (threads), the CLI and the
 dashboard (separate processes) can share the database safely. WAL mode lets
 readers run while one writer commits.
 """
@@ -292,9 +292,12 @@ class Store:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.migrate()
 
+    def _open(self) -> sqlite3.Connection:
+        return sqlite3.connect(self.path, timeout=10)
+
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(self.path, timeout=10)
+        conn = self._open()
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys=ON")
         try:
@@ -605,3 +608,22 @@ class Store:
                 " SUM(cache_read_tokens) AS cache_read_tokens, ROUND(SUM(cost_usd), 4) AS cost_usd,"
                 " ROUND(TOTAL(reserved_usd) FILTER (WHERE cost_usd IS NULL), 4) AS reserved_usd"
                 f" FROM api_calls {where} GROUP BY provider, model, billing ORDER BY cost_usd DESC", args)]
+
+
+class ReadOnlyStore(Store):
+    """The same queries on connections that cannot write. It never creates or upgrades a database."""
+
+    def __init__(self, path: Path | str):
+        self.path = Path(path)
+        self.migrate()
+
+    def _open(self) -> sqlite3.Connection:
+        return sqlite3.connect(f"{self.path.resolve().as_uri()}?mode=ro", uri=True, timeout=10)
+
+    def migrate(self) -> None:
+        """Refuse a database that does not fit this version, instead of changing it."""
+        if not self.path.is_file():
+            raise ValueError("there is no database yet. Run `orchestra init` first.")
+        if (version := self.schema_version()) != len(MIGRATIONS):
+            raise ValueError(f"the database has schema v{version}, and this program needs v{len(MIGRATIONS)}."
+                             " Nothing was changed.")

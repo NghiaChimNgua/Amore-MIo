@@ -10,7 +10,7 @@ import sys
 import time
 from pathlib import Path
 
-from orchestra import budget, config, gate, health, quality, secrets
+from orchestra import budget, config, dashboard, gate, health, quality, secrets
 from orchestra.budget import BudgetError
 from orchestra.database import InvalidTransition, NotFound, Store
 from orchestra.gate import GateError
@@ -252,6 +252,20 @@ def cmd_usage(cfg, args):
         print(f"error: {problem}")
 
 
+def _port(text: str) -> int:
+    port = int(text)
+    if port and not 1024 <= port <= 65535:
+        raise argparse.ArgumentTypeError("use 1024 to 65535, or 0 for any free port")
+    return port
+
+
+def cmd_dashboard(cfg, args):
+    with dashboard.server(cfg, args.port) as server:
+        print(f"Read-only dashboard: http://{dashboard.HOST}:{server.server_port}/\n"
+              "Only this Mac can open it. Ctrl-C stops it.", flush=True)
+        server.serve_forever()
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="orchestra", description="AI Orchestra runtime")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -319,6 +333,10 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("usage", help="token and cost totals per model, and today's spend caps")
     s.add_argument("--project")
     s.set_defaults(fn=cmd_usage)
+
+    s = sub.add_parser("dashboard", help="serve a read-only status page on this Mac only, until Ctrl-C")
+    s.add_argument("--port", type=_port, default=dashboard.PORT, help="default: %(default)s")
+    s.set_defaults(fn=cmd_dashboard)
     return p
 
 
@@ -329,7 +347,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         cfg = config.load()
-        _setup_logging(cfg)
+        if args.cmd != "dashboard":  # it changes no file; its errors go to Terminal
+            _setup_logging(cfg)
         return args.fn(cfg, args) or 0
     except (BudgetError, config.ConfigError, GateError, ModeError, ProviderError, ValueError, NotFound, InvalidTransition) as e:
         print(f"error: {e}", file=sys.stderr)
