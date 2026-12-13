@@ -421,8 +421,9 @@ Each has a test that failed before the fix.
 Every test ran in a separate copy of the repository, with `ORCHESTRA_ROOT` outside the project, synthetic documents and a mock provider.
 
 - `.venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_quality.py tests/test_worker.py tests/test_database.py tests/test_orchestrator.py tests/test_conductor.py tests/test_planner.py tests/security tests/integration`: 95 passed.
-- `.venv/bin/python -B -m pytest -q -p no:cacheprovider`, run once: 431 passed, 1 failed, 2 deselected (live tests). The failure was `tests/test_tables.py`, which expected the old wording of the worker prompt. The expected text was corrected and that file run again: 54 passed. The whole suite was not run a second time.
+- `.venv/bin/python -B -m pytest -q -p no:cacheprovider`, run once: 431 passed, 1 failed, 2 deselected (live tests). The failure was `tests/test_tables.py`, which expected the old wording of the worker prompt. The expected text was corrected and that file run again: 54 passed. The whole suite was not run again at that point.
 - `.venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_quality.py::test_the_review_list_cannot_be_forged`, after the fix of the review list: 1 passed. It failed before the fix. Nothing else was run for that fix.
+- Final run of the whole offline suite, once, on commit `053f547`: `.venv/bin/python -B -m pytest -v -p no:cacheprovider`: 433 passed, 0 failed, 2 deselected (live tests), in 51 seconds. It used a mock provider, so it does not show how real DeepSeek answers fare at the gate.
 - Upgrade from v6: a database with rows in every table went to v7. Every row and table definition was the same afterwards, `quick_check` and `foreign_key_check` were clean, and a plan that was half done went on.
 - The simulated answers of the acceptance harness were adapted and match the new format.
 - Not run: live provider tests, recovery and acceptance harnesses, public files, mutation and stress tests.
