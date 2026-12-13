@@ -617,3 +617,30 @@ Everything ran in a separate copy of the repository with made-up data. No provid
 - Every wrong line and nearly every wrong cell was listed and compared by eye with the known content. All were errors of the pipeline, not of the counting.
 - With the benchmark's own data folder switched off in memory, the test for it failed, as it should.
 - Not run: live, acceptance, recovery, mutation and stress tests, and public files.
+
+## 2026-12-14 — Phase 4.1: a finding is no source
+
+Built on the branch `phase4.1-finding-no-source-20261214`, which starts at the design of Phase 4.1 (`ff203f7`). Option B of `PHASE4.1_PLAN.md`. No change to the schema, the settings, the worker's prompt, the approval gate, the caps or the dependencies.
+
+### Built
+
+- `orchestra/quality.py`: a quote from an earlier task is `sourced` only if that task took it from its own sources. A quote of a finding is `unverified` and does not hold the task. Before, a wrong finding with a genuine quote became a source for the tasks after it.
+- The texts that explain `unverified` to Claude, in both modes, name the new case.
+
+### Decisions
+
+- The existing state `unverified` is used, so there is no migration and no record is rewritten.
+- Records from before can hold a quote of a finding as `sourced`. The check follows each quote back to the task that took it from a source, so such a record does not pass on. It stays as it is and readable.
+- The first version of this read a task again for every path that leads to it: 3.3 seconds for a plan of 12 tasks that all depend on each other. It now reads each task once per check: 0.02 seconds.
+- The worker is not told to repeat quotes instead of findings. How often answers lose the label because of that is not known.
+
+### Checks (commands and results)
+
+Everything ran in a separate copy of the repository with made-up data. No provider was called. The production database was not opened.
+
+- Two of the four new tests failed before the change, for the expected reason. The other two describe what must stay: a verified quote passes on, and a quote that is not in the earlier result is held. One older test expected the old rule and was replaced by them.
+- Each of the three parts of the change was undone in memory. Every time at least one test failed.
+- `.venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_quality.py tests/test_conductor.py tests/test_database.py tests/test_gate.py tests/test_budget.py tests/test_dashboard.py tests/test_worker.py tests/test_orchestrator.py tests/test_benchmarks.py tests/security tests/integration`: 367 passed.
+- `.venv/bin/python -B -m pytest -v -p no:cacheprovider -o faulthandler_timeout=120`, the whole offline suite, once, with a limit of 10 minutes: 574 passed, 0 failed, 2 deselected (live tests), in 155 seconds. Only documentation changed after this run.
+- The code of `36ca080` wrote a temporary database at schema 7, and the new code read it: every row of the registry was identical, and a quote of a finding that the old code had recorded as `sourced` did not pass on.
+- Not run: live, acceptance, recovery, mutation and stress tests, and document imports outside the test suite.

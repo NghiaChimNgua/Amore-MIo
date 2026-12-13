@@ -2,7 +2,7 @@
 
 A personal multi-agent research runtime for macOS. Claude Opus conducts. DeepSeek workers execute delegated tasks. A local Python runtime keeps every project, task, result, token count and cost in SQLite, independent of any chat history.
 
-**Status: Phases 1–2 (core infrastructure, agent orchestration), Phase 3.1 (local document import and extraction), Phase 3.2 (local OCR), Phase 3.3 (local extraction of tables and charts), Phase 3.0 (approval for document text, and hard daily spend caps for every billable call), Phase 4 (evidence registry and quality gate), Phase 5 (cost tuning: DeepSeek's off-peak rate), Phase 6 (local dashboard, without a start at login) and Phase 7 (offline benchmarks of the local parts).** Working today: persistent storage, both provider adapters, the Claude Desktop MCP server, mode switching, Keychain secrets, health checks, plans with task dependencies, a parallel worker pool with retry and crash recovery, the api-mode conductor, the CLI, local import and text extraction for PDF, DOCX, XLSX and PPTX, local OCR for scanned PDF pages, JPEG and PNG, tables with rows and columns from PDFs and scans, chart values from Office files, a local check of the evidence for every finding, a read-only status page in the browser, offline benchmarks, and 571 offline tests. Not built yet: the last part of Phase 3 (reading charts that exist only as a picture).
+**Status: Phases 1–2 (core infrastructure, agent orchestration), Phase 3.1 (local document import and extraction), Phase 3.2 (local OCR), Phase 3.3 (local extraction of tables and charts), Phase 3.0 (approval for document text, and hard daily spend caps for every billable call), Phase 4 (evidence registry and quality gate), Phase 5 (cost tuning: DeepSeek's off-peak rate), Phase 6 (local dashboard, without a start at login) and Phase 7 (offline benchmarks of the local parts).** Working today: persistent storage, both provider adapters, the Claude Desktop MCP server, mode switching, Keychain secrets, health checks, plans with task dependencies, a parallel worker pool with retry and crash recovery, the api-mode conductor, the CLI, local import and text extraction for PDF, DOCX, XLSX and PPTX, local OCR for scanned PDF pages, JPEG and PNG, tables with rows and columns from PDFs and scans, chart values from Office files, a local check of the evidence for every finding, a read-only status page in the browser, offline benchmarks, and 574 offline tests. Not built yet: the last part of Phase 3 (reading charts that exist only as a picture).
 
 ## Requirements
 
@@ -144,18 +144,19 @@ Before a task is `COMPLETED`, the runtime compares its findings with what the ta
 
 | State of a finding | Meaning |
 |---|---|
-| `sourced` | Its quote is, word for word, in the document part, context or earlier result that it names |
-| `unverified` | It rests on model knowledge, also when that came through an earlier task |
+| `sourced` | Its quote is, word for word, in the document part or context that it names, or is a quote that an earlier task took from there |
+| `unverified` | It rests on model knowledge, or only on what an earlier task concluded |
 | `unsupported` | It has no evidence, or the quote or its source could not be found |
 
 - A result with an `unsupported` finding, or with no finding, becomes `ESCALATED`. Claude sees it with that label but cannot accept it. Run `uv run orchestra review TASK-xxxxxxxx` and type `accept`, `retry` (a new paid call) or `cancel`.
 - Accepting does not change the labels.
 - **`sourced` does not mean true.** It means that the quote exists. Whether the finding follows from it needs a reader.
+- A finding of an earlier task is no source for a later one, also when it is right. `unverified` holds nothing: the task is still `COMPLETED`.
 - A finding that something is missing from a document has no quote. It is held, or `unverified` if the worker names model knowledge as its source.
 - For document evidence, the registry leads to the file, its SHA-256, the page, cell or region, and the OCR confidence and warnings.
 - Results from before Phase 4 have no labels.
 
-`PHASE4_PLAN.md` has the rules, the failure cases and the limits.
+`PHASE4_PLAN.md` has the rules, the failure cases and the limits. `PHASE4.1_PLAN.md` explains why a finding is no source.
 
 ## Import documents (local only)
 
@@ -257,7 +258,7 @@ Back up by copying `storage/` while no `orchestra` process is writing.
 ## Tests
 
 ```bash
-uv run pytest                 # 571 offline tests, no network, no cost
+uv run pytest                 # 574 offline tests, no network, no cost
 uv run pytest -m live         # real DeepSeek and Claude calls (a few cents); needs keys
 ```
 

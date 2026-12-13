@@ -45,16 +45,21 @@ def _texts(value: object) -> list[str]:
     return [value] if isinstance(value, str) else [t for v in value for t in _texts(v)] if isinstance(value, list) else []
 
 
-def _sourced_texts(store: Store, task: dict) -> list[str]:
-    """What an earlier task took word for word from its own sources, and the findings that rest on it."""
-    r = registry(store, task["id"])
-    return [f["text"] for f in r["findings"] if f["state"] == SOURCED] + [
-        e["quote"] for e in r["evidence"] if e["state"] == SOURCED]
+def _sourced_quotes(store: Store, task_id: str, known: dict[str, list[str]]) -> list[str]:
+    """What an earlier task took word for word from its own sources. Its findings are conclusions, not sources.
+    `known` keeps the answers for one check, because tasks can share their dependencies."""
+    if task_id not in known:
+        # Before Phase 4.1 a quote of a finding was recorded as sourced too, so a quote from a task needs its origin.
+        known[task_id] = [
+            e["quote"] for e in registry(store, task_id)["evidence"] if e["state"] == SOURCED and (
+                e["source_type"] != "task"
+                or any(_contains(q, e["quote"]) for q in _sourced_quotes(store, e["source_task_id"], known)))]
+    return known[task_id]
 
 
 def _trace(task: dict, units: list[dict] | None, earlier: list[tuple[dict, list[str]]], e: dict) -> dict:
     """Find the source of one piece of evidence. `units` are the document parts the task was given, if any, and
-    `earlier` the tasks it depends on, each with its sourced texts."""
+    `earlier` the tasks it depends on, each with its sourced quotes."""
     name, quote, location = _one_line(e["source"]).lower(), e["quote"], e["location"].strip().strip("[]")
 
     def found(source_type: str, problem: str | None = None, state: str = SOURCED, **link) -> dict:
@@ -65,7 +70,7 @@ def _trace(task: dict, units: list[dict] | None, earlier: list[tuple[dict, list[
     if name == MODEL_KNOWLEDGE:
         return found("model knowledge", state=UNVERIFIED)
     source, sourced = next(
-        ((d, texts) for d, texts in earlier if name == f"task {d['task_key']}".lower()
+        ((d, quotes) for d, quotes in earlier if name == f"task {d['task_key']}".lower()
          or (name + ":").startswith(f"result of earlier task {d['task_key']}:".lower())), (None, []))
     is_document = units is not None and name in (CONTEXT, "context", f"document {units[0]['document_id']}".lower())
     if source is None and not is_document and not (task["context"] and name in (CONTEXT, "context")):
@@ -78,8 +83,8 @@ def _trace(task: dict, units: list[dict] | None, earlier: list[tuple[dict, list[
         given = _texts({k: (source["result"] or {}).get(k) for k in RESULT_FIELDS_FOR_DEPENDENTS})
         if not any(_contains(t, quote) for t in given):
             return found(source_type, missing, source_task_id=source["id"])
-        # a claim from memory stays one, however many tasks repeat it
-        state = SOURCED if any(_contains(t, quote) for t in sourced) else UNVERIFIED
+        # a claim from memory or a conclusion stays one, however many tasks repeat it
+        state = SOURCED if any(_contains(q, quote) for q in sourced) else UNVERIFIED
         return found(source_type, state=state, source_task_id=source["id"])
     if is_document:
         parts = [u for u in units if gate.in_part(u["locator"], location)]
@@ -94,7 +99,8 @@ def check(store: Store, task: dict) -> tuple[list[dict], list[dict], list[str]]:
     """Compare a result with what the task was given. Returns its findings, its evidence and the problems."""
     preview_id = gate.for_task(store, task["id"])
     units = gate.sent_units(store, preview_id) if preview_id else None
-    earlier = [(d, _sourced_texts(store, d)) for d in store.dependency_results(task["id"])]
+    known = {}
+    earlier = [(d, _sourced_quotes(store, d["id"], known)) for d in store.dependency_results(task["id"])]
     result = task["result"]
     evidence = [e | {"number": n} | _trace(task, units, earlier, e) for n, e in enumerate(result["evidence"], 1)]
     problems = [f"evidence {e['number']} {e['problem']}" for e in evidence if e["problem"]]
