@@ -20,13 +20,13 @@ from orchestra.database import InvalidTransition, NotFound, Store
 from orchestra.orchestrator import Orchestrator
 
 log = logging.getLogger(__name__)
-MAX_WAIT_S = 45  # stay below MCP clients' usual per-call timeout; call get_plan again to keep waiting
+MAX_WAIT_S = 40  # leaves room for polling and transport, so a call returns within 45 s; call get_plan again to keep waiting
 
 INSTRUCTIONS = """AI Orchestra runtime. You are the conductor; DeepSeek workers execute the tasks you plan.
 - Delegate only well-scoped subtasks that benefit from extra compute. Do trivial work yourself.
 - Workers have no web or file access. Put the source material a task needs in its `context`; it is sent to DeepSeek's cloud API.
 - Use submit_plan for several tasks. Independent tasks run in parallel; `depends_on` makes a task wait for, and receive, the results of the tasks it names.
-- Tools return quickly. get_plan waits up to 45 s per call; call it again until `settled` is true.
+- Tools return quickly. get_plan waits up to 40 s per call; call it again until `settled` is true.
 - Worker results are self-reported: confidence is not calibrated, and evidence marked "model knowledge" is unverified until you check it.
 - COMPLETED means the output passed the runtime's checks. FAILED (retries used up) and BLOCKED tasks carry an error.
 - Every project, plan, task, result and cost is stored locally and survives restarts and mode switches."""
@@ -111,14 +111,14 @@ def submit_plan(project_id: str, goal: str, tasks: list[PlanTask], idempotency_k
 @server.tool(structured_output=False)
 def get_plan(plan_id: str, wait_s: float = MAX_WAIT_S) -> dict:
     """A plan's state and the full results of finished tasks. Waits up to wait_s seconds
-    (max 45) for the plan to settle; wait_s=0 returns at once."""
+    (max 40) for the plan to settle; wait_s=0 returns at once."""
     return _wait(plan_id, wait_s)
 
 
 @server.tool(structured_output=False)
 def delegate_task(project_id: str, title: str, instructions: str, context: str = "",
                   idempotency_key: str | None = None) -> dict:
-    """Run one task on a DeepSeek worker. Waits up to 45 s for the result; if the plan is not
+    """Run one task on a DeepSeek worker. Waits up to 40 s for the result; if the plan is not
     settled by then, call get_plan with the returned plan_id."""
     plan = _submit(project_id, title, [{"key": "task", "title": title, "instructions": instructions,
                                         "context": context}], idempotency_key)

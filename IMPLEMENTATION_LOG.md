@@ -139,3 +139,9 @@ The acceptance test (`PHASE2_ACCEPTANCE_REPORT.md`) found three defects. All thr
 - After the move: `uv run pytest` 82 passed; `orchestra health --online` all OK.
 - Risk: Time Machine has no destination configured, so nothing backs up this folder. `storage/backups` sits on the same disk.
 
+
+## 2026-12-13 — get_plan cap 45 s → 40 s
+
+- Live polls from Claude Desktop with `wait_s=45` returned after 45.70 s and 45.92 s, over the 45 s acceptance limit. `MAX_WAIT_S` is now 40, which leaves room for polling and transport. `delegate_task` uses the same cap.
+- `uv run pytest`: 82 passed. MCP protocol harness: 24/24; a capped wait returned after 40.07 s (simulated provider).
+- Claude Desktop must restart to load the change. Not yet verified live.

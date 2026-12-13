@@ -122,7 +122,7 @@ async def main() -> None:
                                                    "tasks": [{"key": "z1", "title": "z1|sleep_first=70",
                                                               "instructions": "very long"}]})
         err, z, dt = await call(c, "get_plan", {"plan_id": zp["plan_id"], "wait_s": 999})
-        check("get_plan wait is capped at 45 s", not z["settled"] and 44 <= dt <= 50, dt)
+        check("get_plan wait is capped at 40 s and returns within 45 s", not z["settled"] and 39 <= dt < 45, dt)
         err, lpl, _ = await call(c, "list_plans", {"project_id": pid})
         check("list_plans shows all 4 plans", not err and len(lpl["plans"]) == 4, len(lpl["plans"]))
     # The client closed: the server process is gone while z1 was RUNNING (as when Claude Desktop quits).

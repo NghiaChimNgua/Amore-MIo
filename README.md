@@ -65,12 +65,12 @@ MCP tools:
 | `orchestra_status` | Health checks, mode, token and cost totals |
 | `create_project`, `list_projects`, `list_plans` | Persistent projects and their plans |
 | `submit_plan` | Queues up to 12 tasks with dependencies; returns at once |
-| `get_plan` | Plan state and full results of finished tasks; waits up to 45 s for the plan to settle |
-| `delegate_task` | One task: queues it and waits up to 45 s for the result |
+| `get_plan` | Plan state and full results of finished tasks; waits up to 40 s for the plan to settle |
+| `delegate_task` | One task: queues it and waits up to 40 s for the result |
 | `cancel_plan` | Cancels tasks that have not started |
 | `get_task` | Full record of one task |
 
-Tools return within 45 s, below the usual MCP client timeout; for longer work Claude calls `get_plan` again. The server has no file, shell or delete tools. Workers have no web or file access either: Claude must pass the source material a task needs as `context`.
+Waits stop at 40 s so that tools return within 45 s, below the usual MCP client timeout; for longer work Claude calls `get_plan` again. The server has no file, shell or delete tools. Workers have no web or file access either: Claude must pass the source material a task needs as `context`.
 
 Example prompt in Claude Desktop: *"Create an Orchestra project 'EV battery supply chain'. Plan three tasks: lithium refining capacity by country, cathode material price trends 2020–2025, and a supply-risk assessment that depends on the first two. Wait for the plan, then synthesise."*
 
