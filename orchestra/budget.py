@@ -1,16 +1,17 @@
 """Hard daily spend caps: per project and provider, for every billable call.
 
 logged_call runs check() in the transaction that records the call, so calls at the same time cannot share
-the last of a cap. A call reserves the most it can cost; the real cost replaces that once it is known. A call
-that is running, was cut off or failed without a known cost stays at its maximum. The day is this Mac's
-calendar day on which the call started. Claude Desktop is a subscription: it is not billed per call and no
-cap here limits it.
+the last of a cap. A call reserves the most it can cost, always at the peak price. The real cost, at the
+off-peak rate if share() allows it, replaces that once it is known. A call that is running, was cut off or
+failed without a known cost stays at its maximum. The day is this Mac's calendar day on which the call started.
+Claude Desktop is a subscription: it is not billed per call and no cap here limits it.
 """
 
 from __future__ import annotations
 
 import math
 import sqlite3
+from datetime import datetime, timedelta, timezone
 
 from orchestra.config import Config
 from orchestra.database import Store
@@ -21,11 +22,16 @@ RATE = "usd_to_cny_rate"
 RATE_RANGE = (5, 10)        # outside it the rate is a typing error, for example USD per CNY
 SETTINGS = (*(key for _, key in CAPS.values()), RATE)
 OVERHEAD_TOKENS = 1_000     # chat template and output-format tokens that a provider adds
+CLOCK_MARGIN = timedelta(minutes=5)  # between this Mac's clock and the moment at which a provider sets the rate
 OLD_CALL_TOKENS = 64_000    # the answer limit of calls recorded before schema v6, which kept no reservation
 
 
 class BudgetError(Exception):
     """A billable call that was refused. Nothing was sent."""
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def positive(value: object) -> bool:
@@ -49,6 +55,23 @@ def maximum(cfg: Config, provider: str, model: str, sent_bytes: int, max_tokens:
         others = [m for m in cfg.models["pricing"] if m.startswith("claude-") and m != model] or [model]
         most += max(cost(cfg, m, tokens + max_tokens, max_tokens) for m in others)
     return most
+
+
+def share(cfg: Config, provider: str, start: datetime, end: datetime) -> float:
+    """The share of the listed price that a call from start to end (UTC) costs: less than 1 only if no moment of it
+    can be in the provider's peak hours, because the provider does not say which moment sets the rate. Public
+    holidays, which are off-peak all day, count as ordinary weekdays: their dates are not known here."""
+    rule = (cfg.models.get("off_peak") or {}).get(provider)
+    if not rule or end < start:  # a clock that was set back proves nothing
+        return 1.0
+    first, last = start - CLOCK_MARGIN, end + CLOCK_MARGIN
+    day = first.replace(hour=0, minute=0, second=0, microsecond=0)
+    while day <= last:
+        if day.weekday() < 5 and any(first <= day + timedelta(hours=b) and last >= day + timedelta(hours=a)
+                                     for a, b in rule["peak_hours_utc"]):
+            return 1.0
+        day += timedelta(days=1)
+    return rule["share"]
 
 
 def cap(cfg: Config, provider: str) -> tuple[str, float, float]:

@@ -54,6 +54,15 @@ def _read(path: Path) -> dict:
     return data
 
 
+def _valid_off_peak(rules: object, providers: dict) -> bool:
+    try:
+        return all(name in providers and 0 < rule["share"] <= 1 and rule["peak_hours_utc"]
+                   and all(type(a) is type(b) is int and 0 <= a < b <= 24 for a, b in rule["peak_hours_utc"])
+                   for name, rule in rules.items())
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+
+
 def load(root: Path | str | None = None) -> Config:
     root = Path(root or os.environ.get("ORCHESTRA_ROOT") or PROJECT_ROOT)
     settings = _read(root / "config" / "settings.yaml")
@@ -71,6 +80,9 @@ def load(root: Path | str | None = None) -> Config:
     for name, spec in providers.items():
         if not str(spec.get("base_url", "")).startswith("https://"):
             raise ConfigError(f"models.yaml: provider {name!r} base_url must be https")
+    if models.get("off_peak") is not None and not _valid_off_peak(models["off_peak"], providers):
+        raise ConfigError("models.yaml: off_peak needs, for a known provider, a share above 0 and up to 1, and"
+                          " peak_hours_utc as pairs of whole hours such as [1, 4]")
 
     data_dir = Path(os.path.expanduser(str(settings.get("data_dir", "storage"))))
     if not data_dir.is_absolute():

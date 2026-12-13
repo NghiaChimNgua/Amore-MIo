@@ -238,9 +238,13 @@ def cmd_usage(cfg, args):
     _table(store.usage_summary(args.project),
            ["provider", "model", "calls", "errors", "unfinished", "input_tokens", "output_tokens",
             "cache_read_tokens", "cost_usd", "reserved_usd", "billing"])
-    print("\nCosts are estimates at peak rates from config/models.yaml. 'unfinished' calls are in flight\n"
+    print("\nCosts are estimates at the prices in config/models.yaml. 'unfinished' calls are in flight\n"
           "or were cut off by a crash. A call without a known cost is not in cost_usd: its maximum is in\n"
           "reserved_usd. 'non-metered' is text released to Claude Desktop, a subscription.")
+    for provider, rule in (cfg.models.get("off_peak") or {}).items():
+        hours, now = ", ".join(f"{a:02}:00-{b:02}:00" for a, b in rule["peak_hours_utc"]), budget.now()
+        print(f"Peak hours of {provider}: {hours} UTC, Monday to Friday; outside them {rule['share']:.0%} of the listed\n"
+              f"price. Now: {budget.share(cfg, provider, now, now):.0%}. Every call reserves its maximum at the full price.")
     print("\n== daily caps per project, today ==")
     caps = budget.overview(cfg, store, args.project)
     _table(caps, ["project", "provider", "currency", "cap", "spent", "reserved", "remaining"])

@@ -31,9 +31,11 @@ import os
 import re
 import sys
 import time
+from datetime import datetime, timezone
 
 import httpx
 
+from orchestra import budget
 from orchestra.integrations import deepseek_api
 
 def _events() -> str:
@@ -106,6 +108,7 @@ def handler(request: httpx.Request) -> httpx.Response:
 
 
 def install() -> None:
+    budget.now = lambda: datetime(2026, 12, 16, 2, tzinfo=timezone.utc)  # DeepSeek's peak hours: costs at the full price
     os.environ["DEEPSEEK_API_KEY"] = "acceptance-dummy-not-a-key"
     deepseek_api._http = lambda cfg: httpx.Client(base_url=cfg.provider("deepseek")["base_url"],
                                                   transport=httpx.MockTransport(handler))
