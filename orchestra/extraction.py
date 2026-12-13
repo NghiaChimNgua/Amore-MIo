@@ -41,6 +41,7 @@ MAX_EXCEL_ROWS = 1_048_576
 LOW_CONFIDENCE = 0.6  # Vision reports 0.3, 0.5 or 1.0
 MAX_WORD_COLUMNS = 63
 TABLES_UNTIL_S = 15  # after the start of a PDF import, so the import still ends within its 30 s
+SCANS_TABLES_S = 5   # of that, for all scanned pages together: their tables take time from text that is not yet read
 SCAN_TABLES_S = 3    # for one scanned page; a usual one takes 0.01 s, but graph paper has thousands of cells
 SMALL_TEXT_PX = 14  # below this, Vision misread digits in our tests while reporting confidence 1.0
 
@@ -143,7 +144,7 @@ def _layout_table(locator: str, table, method: str, notes: tuple = (), confidenc
         round(v, 5) for v in (table.box[0], 1 - table.box[3], table.box[2] - table.box[0], table.box[3] - table.box[1])])
 
 
-def _table_warnings(doc: dict, unclear: list[str]) -> None:
+def _table_warnings(doc: dict, unclear: list[str], late: list[str]) -> None:
     rebuilt = [u["locator"] for u in doc["units"] if u["unit_type"] == "table"]
     if rebuilt:
         doc["warnings"].append(f"{len(rebuilt)} tables were rebuilt from the page layout; check their rows and columns"
@@ -151,13 +152,16 @@ def _table_warnings(doc: dict, unclear: list[str]) -> None:
     if unclear:
         doc["warnings"].append(f"Text that looks like a table, but without clear columns, was left as plain text on:"
                                f" {_some(unclear)}.")
+    if late:
+        doc["warnings"].append("Scans on which tables were not looked for, or only in part, because it took too long:"
+                               f" {_some(late)}.")
 
 
 def _some(names: list[str]) -> str:
     return ", ".join(names[:20]) + (f" and {len(names) - 20} more" if len(names) > 20 else "")
 
 
-def _ocr_units(scan, source: str, doc: dict, unclear: list[str]) -> Iterator[Unit]:
+def _ocr_units(scan, source: str, doc: dict, budget, unclear: list[str], late: list[str]) -> Iterator[Unit]:
     from orchestra import ocr, tables
     record = doc["metadata"].setdefault("ocr", ocr.engine() | {"sources": [], "regions": 0, "uncertain_regions": 0})
     record["sources"].append(source)
@@ -173,12 +177,16 @@ def _ocr_units(scan, source: str, doc: dict, unclear: list[str]) -> Iterator[Uni
         record["uncertain_regions"] += bool(notes)
         yield Unit("ocr_region", f"{source}/region:{n}", _dumps({"text": text, "bounding_box": box}), ocr.METHOD,
                    tuple(notes), confidence)
-    try:
-        with tables.time_limit(SCAN_TABLES_S):
+    page, in_time = tables.Page([], 0), scan.in_time
+    try:  # the text is already there; only its tables can be lost
+        with budget.spend(SCAN_TABLES_S):
             page = tables.read_scan(scan)
-    except (Exception, tables.OutOfTime):  # the text is already there; only its tables are lost
+    except tables.OutOfTime:
+        in_time = False
+    except Exception:
         page = tables.Page([], 1)
     unclear += [source] * bool(page.unclear)
+    late += [source] * bool(scan.regions and not in_time)
     for n, table in enumerate(page.tables, 1):
         notes = ("The text is from OCR.",)
         if all(any(re.search(rf"\d{sign}\d{{3}}(?!\d)", cell or "") for row in table.rows for cell in row) for sign in (",", r"\.")):
@@ -215,9 +223,10 @@ def _pdf(path: Path, doc: dict, limit: int) -> Iterator[Unit]:
         raise DocumentError("The PDF is encrypted. Import an unlocked copy.")
     doc["metadata"] = {"page_count": len(reader.pages),
                        "properties": {k.lstrip("/"): str(v) for k, v in (reader.metadata or {}).items()}}
-    started = time.monotonic()
-    unread = pictures = late = 0
-    pages, digital, unclear = None, [], []
+    from orchestra import tables
+    budget = tables.Budget(SCANS_TABLES_S, until=time.monotonic() + TABLES_UNTIL_S)
+    unread = pictures = 0
+    pages, digital, unclear, late = None, [], [], []
     for number, page in enumerate(reader.pages, 1):
         text = page.extract_text() or ""
         if text.strip():
@@ -227,24 +236,20 @@ def _pdf(path: Path, doc: dict, limit: int) -> Iterator[Unit]:
             continue
         from orchestra import ocr  # loads Apple frameworks, so only when a page needs it
         pages = pages or ocr.open_pdf(path)
-        in_time = time.monotonic() - started < TABLES_UNTIL_S
-        scan = ocr.read_page(pages, number, limit, _picture_px(page), find_tables=in_time)
+        scan = ocr.read_page(pages, number, limit, _picture_px(page), budget)
         unread += not scan.regions
-        late += bool(scan.regions) and not in_time
         yield Unit("page_text", f"page:{number}", text, "pypdf", (
             "No digital text; see the OCR regions of this page." if scan.regions
             else "No digital text, and OCR found no readable text (blank or unreadable page).",))
-        yield from _ocr_units(scan, f"page:{number}", doc, unclear)
-    if digital:
-        yield from _pdf_tables(path, doc, digital, started + TABLES_UNTIL_S - time.monotonic(), unclear)
+        yield from _ocr_units(scan, f"page:{number}", doc, budget, unclear, late)
+    if digital:  # all text is there now, so this may use the time up to the end
+        yield from _pdf_tables(path, doc, digital, budget.until - time.monotonic(), unclear)
     if unread:
         doc["warnings"].append(f"No readable text on {unread} of {number} pages (blank or unreadable).")
     if pictures:
         doc["warnings"].append(f"{pictures} of {number} pages contain digital text and pictures; text inside those pictures"
                                " was not read.")
-    if late:
-        doc["warnings"].append(f"Tables were not looked for on {late} scanned pages, because the file is too long.")
-    _table_warnings(doc, unclear)
+    _table_warnings(doc, unclear, late)
     _ocr_warnings(doc)
 
 
@@ -272,15 +277,16 @@ def _pdf_tables(path: Path, doc: dict, digital: list[int], seconds: float, uncle
     if drawings:
         doc["warnings"].append(f"Drawings, for example charts or diagrams, were not read except for their text on:"
                                f" {_some(drawings)}.")
-    if missed := len(digital) - len(pages):
-        doc["warnings"].append(f"Tables were not looked for on {missed} of {len(digital)} pages with digital text"
-                               + (f" ({failed} could not be analysed)." if failed else ", because the file is too long."))
+    if missed := [f"page:{n}" for n in digital if n not in pages]:
+        doc["warnings"].append(f"Tables were not looked for on {len(missed)} of {len(digital)} pages with digital text"
+                               + (f" ({failed} could not be analysed)" if failed else ", because the file is too long")
+                               + f": {_some(missed)}.")
 
 
 def _image(path: Path, doc: dict, limit: int) -> Iterator[Unit]:
     from PIL import Image, UnidentifiedImageError
 
-    from orchestra import ocr
+    from orchestra import ocr, tables
     Image.MAX_IMAGE_PIXELS = None  # the limit below applies instead
     try:
         image = Image.open(path, formats=[MEDIA_TYPES[path.suffix].removeprefix("image/").upper()])
@@ -293,10 +299,11 @@ def _image(path: Path, doc: dict, limit: int) -> Iterator[Unit]:
         image.load()  # refuses damaged files; Apple's decoder would return a partly grey picture
         orientation = image.getexif().get(0x0112, 1)
     doc["metadata"]["image"] = {"width": width, "height": height, "exif_orientation": orientation}
-    scan = ocr.read_image(path, width, height, orientation if orientation in range(1, 9) else 1)
-    unclear: list[str] = []
-    yield from _ocr_units(scan, "image:1", doc, unclear)
-    _table_warnings(doc, unclear)
+    budget = tables.Budget(SCANS_TABLES_S)
+    scan = ocr.read_image(path, width, height, orientation if orientation in range(1, 9) else 1, budget)
+    unclear, late = [], []
+    yield from _ocr_units(scan, "image:1", doc, budget, unclear, late)
+    _table_warnings(doc, unclear, late)
     _ocr_warnings(doc)
 
 

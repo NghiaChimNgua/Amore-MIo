@@ -47,6 +47,7 @@ class Scan:
     grids: list[list[tuple]] = ()  # the cells of each ruled table: left, top, right, bottom
     size: tuple[int, int] = (1, 1)
     has_ink: Callable[..., bool] = lambda box, tall=False: False  # see _has_ink
+    in_time: bool = True         # False when the time for table work ended before all grids were found
 
 
 def languages() -> list[str]:
@@ -80,7 +81,7 @@ def open_pdf(path: Path):
     return pdf
 
 
-def read_page(pdf, number: int, max_bytes: int, scan_px: int, find_tables: bool = True) -> Scan:
+def read_page(pdf, number: int, max_bytes: int, scan_px: int, budget: tables.Budget) -> Scan:
     """OCR one PDF page as displayed: cropped, rotated, at 300 dpi or less if it would exceed max_bytes.
 
     scan_px is the longest side of the scanned picture, or 0. Enlarging a coarse scan adds no detail,
@@ -104,10 +105,10 @@ def read_page(pdf, number: int, max_bytes: int, scan_px: int, find_tables: bool 
         Quartz.CGContextDrawPDFPage(context, page)
         Quartz.CGContextRestoreGState(context)
         enlarged = max(1.0, max(width, height) / scan_px) if scan_px else 1.0
-        return _recognise(context, height / enlarged, find_tables)
+        return _recognise(context, height / enlarged, budget)
 
 
-def read_image(path: Path, width: int, height: int, orientation: int) -> Scan:
+def read_image(path: Path, width: int, height: int, orientation: int, budget: tables.Budget) -> Scan:
     """OCR an image file whose size and EXIF orientation the caller has already checked."""
     source = Quartz.CGImageSourceCreateWithURL(NSURL.fileURLWithPath_(str(path)), None)
     image = Quartz.CGImageSourceCreateImageAtIndex(source, 0, None) if source else None
@@ -120,7 +121,7 @@ def read_image(path: Path, width: int, height: int, orientation: int) -> Scan:
         Quartz.CGContextConcatCTM(context, Quartz.CGAffineTransformMake(*_UPRIGHT[orientation](width, height)))
     Quartz.CGContextDrawImage(context, Quartz.CGRectMake(0, 0, width, height), image)
     Quartz.CGContextRestoreGState(context)
-    return _recognise(context, upright[1])
+    return _recognise(context, upright[1], budget)
 
 
 def _dark_runs(grey) -> list[tuple[int, int, int]]:
@@ -158,8 +159,9 @@ def _rules(across: list[tuple[int, int, int]], near: float) -> set[tuple[int, in
             if 1 + sum(lower[0] - upper[0] > LINE_THICKNESS for upper, lower in pairwise(group)) >= TABLE_LINES}
 
 
-def _take_grids(context) -> tuple[list[list[tuple]], object]:
-    """Find the ruled tables and erase their lines. Return the cells of each grid, and the picture in grey.
+def _take_grids(context, budget: tables.Budget) -> tuple[list[list[tuple]], object, bool]:
+    """Find the ruled tables and erase their lines. Return the cells of each grid, the picture in grey, and whether
+    the time was enough.
 
     In our tests Vision missed 5% of the cells of a ruled table, and 0.3% after its lines were erased.
     A picture without such a table is left as it is.
@@ -170,17 +172,20 @@ def _take_grids(context) -> tuple[list[list[tuple]], object]:
     grey = Image.frombuffer("RGB", (width, height), Quartz.CGDataProviderCopyData(Quartz.CGImageGetDataProvider(image)),
                             "raw", "RGBX", Quartz.CGImageGetBytesPerRow(image), 1).convert("L")
     step = 2 if min(width, height) > 1500 else 1  # half the size is enough for large pictures, and four times as fast
-    small = grey.reduce(step)
-    across, down = _dark_runs(small), _dark_runs(small.transpose(Image.Transpose.TRANSPOSE))
     near = tables.SNAP * width
-    rules = _rules(across, near / step)
-    lines = {(a * step, y * step, b * step, (y + 1) * step): (y, a, b) in rules for y, a, b in across}
-    lines |= {(x * step, a * step, (x + 1) * step, b * step): False for x, a, b in down}
-    try:
-        with tables.time_limit(GRID_S):
+    lines, grids, in_time = {}, [], True
+    try:  # reading the text matters more than the grid
+        with budget.spend(GRID_S):
+            small = grey.reduce(step)
+            across, down = _dark_runs(small), _dark_runs(small.transpose(Image.Transpose.TRANSPOSE))
+            rules = _rules(across, near / step)
+            lines = {(a * step, y * step, b * step, (y + 1) * step): (y, a, b) in rules for y, a, b in across}
+            lines |= {(x * step, a * step, (x + 1) * step, b * step): False for x, a, b in down}
             grids = tables.grids(list(lines), width)
-    except (Exception, tables.OutOfTime):  # reading the text matters more than the grid
-        grids = []
+    except tables.OutOfTime:
+        in_time = False
+    except Exception:
+        pass
     areas = [(min(c[0] for c in cells) - near, min(c[1] for c in cells) - near,
               max(c[2] for c in cells) + near, max(c[3] for c in cells) + near) for cells in grids]
     Quartz.CGContextSetRGBFillColor(context, 1, 1, 1, 1)
@@ -189,7 +194,7 @@ def _take_grids(context) -> tuple[list[list[tuple]], object]:
         if rule or any(left <= x0 and top <= y0 and x1 <= right and y1 <= bottom for left, top, right, bottom in areas):
             Quartz.CGContextFillRect(context, Quartz.CGRectMake(x0, height - y1, x1 - x0, y1 - y0))
             draw.rectangle((x0, y0, x1 - 1, y1 - 1), fill=255)
-    return grids, grey
+    return grids, grey, in_time
 
 
 def _has_ink(grey, box: tuple, tall: bool = False) -> bool:
@@ -205,15 +210,16 @@ def _has_ink(grey, box: tuple, tall: bool = False) -> bool:
     return not tall or bottom - top >= (inner[3] - inner[1]) / 2
 
 
-def _recognise(context, height: float, find_tables: bool = True) -> Scan:
+def _recognise(context, height: float, budget: tables.Budget) -> Scan:
     """`height` is the height in pixels of the original, for the text height of each region.
 
-    Without `find_tables`, only the regions are returned, which saves up to a fifth of the time.
+    Once the budget is used up, only the regions are returned, which saves up to a fifth of the time.
     """
     size = Quartz.CGBitmapContextGetWidth(context), Quartz.CGBitmapContextGetHeight(context)
     if min(size) < 3:
         return Scan([])  # Vision refuses images this small
-    grids, grey = _take_grids(context) if find_tables else ([], None)
+    find_tables = budget.left() > 0
+    grids, grey, in_time = _take_grids(context, budget) if find_tables else ([], None, False)
     request = Vision.VNRecognizeTextRequest.alloc().init()
     request.setRecognitionLevel_(Vision.VNRequestTextRecognitionLevelAccurate)
     request.setRecognitionLanguages_(languages())
@@ -233,12 +239,12 @@ def _recognise(context, height: float, find_tables: bool = True) -> Scan:
                         [round(v, 5) for v in box], rect.size.height * height))
         texts.append((best, box))
     if not find_tables:
-        return Scan(regions)
+        return Scan(regions, in_time=False)
 
     def words() -> list[tuple]:
         return [(n, word, x0 * size[0], (1 - box[1] - box[3]) * size[1], x1 * size[0], (1 - box[1]) * size[1])
                 for n, (best, box) in enumerate(texts) for word, x0, x1 in _words(best, box)]
-    return Scan(regions, words, grids, size, partial(_has_ink, grey))
+    return Scan(regions, words, grids, size, partial(_has_ink, grey), in_time)
 
 
 def _words(best, box: list[float]) -> list[tuple[str, float, float]]:

@@ -2,7 +2,7 @@
 
 A personal multi-agent research runtime for macOS. Claude Opus conducts. DeepSeek workers execute delegated tasks. A local Python runtime keeps every project, task, result, token count and cost in SQLite, independent of any chat history.
 
-**Status: Phases 1–2 (core infrastructure, agent orchestration), Phase 3.1 (local document import and extraction), Phase 3.2 (local OCR), Phase 3.3 (local extraction of tables and charts) and Phase 3.0 (approval for document text, and hard daily spend caps for every billable call).** Working today: persistent storage, both provider adapters, the Claude Desktop MCP server, mode switching, Keychain secrets, health checks, plans with task dependencies, a parallel worker pool with retry and crash recovery, the api-mode conductor, the CLI, local import and text extraction for PDF, DOCX, XLSX and PPTX, local OCR for scanned PDF pages, JPEG and PNG, tables with rows and columns from PDFs and scans, chart values from Office files, and 393 offline tests. Not built yet: the last part of Phase 3 (reading charts that exist only as a picture) and Phases 4–7 (evidence registry, quality gate, cost tuning, dashboard, benchmarks).
+**Status: Phases 1–2 (core infrastructure, agent orchestration), Phase 3.1 (local document import and extraction), Phase 3.2 (local OCR), Phase 3.3 (local extraction of tables and charts) and Phase 3.0 (approval for document text, and hard daily spend caps for every billable call).** Working today: persistent storage, both provider adapters, the Claude Desktop MCP server, mode switching, Keychain secrets, health checks, plans with task dependencies, a parallel worker pool with retry and crash recovery, the api-mode conductor, the CLI, local import and text extraction for PDF, DOCX, XLSX and PPTX, local OCR for scanned PDF pages, JPEG and PNG, tables with rows and columns from PDFs and scans, chart values from Office files, and 394 offline tests. Not built yet: the last part of Phase 3 (reading charts that exist only as a picture) and Phases 4–7 (evidence registry, quality gate, cost tuning, dashboard, benchmarks).
 
 ## Requirements
 
@@ -138,7 +138,7 @@ Local parsers extract the text with its source location (page, paragraph or tabl
 
 - Check every rebuilt table against the original. In tests on clean pictures, about 1 number in 1,000 was wrong without any sign. In small print, OCR often reads a comma as a period.
 - `[unreadable]` marks a cell whose text could not be read. An empty cell is empty in the original too, as far as the import can tell.
-- The import lists the pages where a table was unclear, where a drawing was not read, and how many pages were not searched because the file is long.
+- The import lists the pages where a table was unclear, where a drawing was not read, and the pages that were not searched because it would take too long.
 - **Charts in PDFs, scans and pictures are not read.** Import the Excel or PowerPoint file instead where you have it.
 - A document imported earlier does not change. To get its tables and charts, import it into another project.
 
@@ -215,7 +215,7 @@ Back up by copying `storage/` while no `orchestra` process is writing.
 ## Tests
 
 ```bash
-uv run pytest                 # 393 offline tests, no network, no cost
+uv run pytest                 # 394 offline tests, no network, no cost
 uv run pytest -m live         # real DeepSeek and Claude calls (a few cents); needs keys
 ```
 

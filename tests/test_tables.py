@@ -341,7 +341,8 @@ def test_too_little_time_costs_tables_never_the_import(extract, monkeypatch):
     doc = extract("s.pdf", data)
     assert time.monotonic() - started < 4
     assert found(doc) == {"page:2/table:1": ROWS}  # the page with the most digits comes first
-    assert "Tables were not looked for on 1 of 2 pages with digital text, because the file is too long." in doc["warnings"]
+    assert ("Tables were not looked for on 1 of 2 pages with digital text, because the file is too long: page:1."
+            in doc["warnings"])
     monkeypatch.setattr(extraction, "TABLES_UNTIL_S", -1)
     doc = extract("s.pdf", data)
     assert found(doc) == {} and [u["locator"] for u in doc["units"]] == ["page:1", "page:2"]
@@ -351,7 +352,31 @@ def test_a_long_scan_is_still_read_when_there_is_no_time_for_tables(extract, mon
     monkeypatch.setattr(extraction, "TABLES_UNTIL_S", -1)
     doc = extract("l.pdf", scanned(draw_table(Scanned()).picture))
     assert found(doc) == {} and any('"Freight"' in u["content"] for u in doc["units"])
-    assert "Tables were not looked for on 1 scanned pages, because the file is too long." in doc["warnings"]
+    assert "because it took too long: page:1." in str(doc["warnings"])
+
+
+def test_slow_scanned_pages_share_one_time_budget(extract, monkeypatch):
+    """Each page once had its own limit, so a few slow ones could use up the 30 s of the whole import."""
+    spent = []
+
+    def slow(scan):
+        started = time.monotonic()
+        try:
+            time.sleep(60)
+        finally:
+            spent.append(time.monotonic() - started)
+    monkeypatch.setattr(tables, "read_scan", slow)
+    monkeypatch.setattr(extraction, "SCANS_TABLES_S", 1)
+    scan = scanned(draw_table(Scanned()).picture)
+    doc = extract("s.pdf", merged_pdf(scan, scan, scan, scan, draw_table(Digital()).save()))
+    assert sum(spent) < 1.5 and len(spent) < 4  # the rest was not even started
+    for page in range(1, 5):
+        texts = [json.loads(u["content"])["text"] for u in doc["units"] if u["locator"].startswith(f"page:{page}/region:")]
+        assert {"Freight", "2,640"} <= set(texts)
+    assert [u["locator"] for u in doc["units"] if u["unit_type"] == "page_text"] == [f"page:{n}" for n in range(1, 6)]
+    assert found(doc) == {"page:5/table:1": ROWS}  # looked for last, when all text is there
+    assert ("Scans on which tables were not looked for, or only in part, because it took too long:"
+            " page:1, page:2, page:3, page:4.") in doc["warnings"]
 
 
 def test_letters_without_a_meaning_are_marked(extract, monkeypatch):
@@ -377,14 +402,14 @@ def test_a_page_that_the_table_search_cannot_read_keeps_its_text(extract, monkey
     doc = extract("e.pdf", data)
     assert doc["units"][0]["content"] == "SECRET 1" and "SECRET" not in str(doc["warnings"])
     assert found(doc) == {"page:2/table:1": ROWS}
-    assert "Tables were not looked for on 1 of 2 pages with digital text (1 could not be analysed)." in doc["warnings"]
+    assert "Tables were not looked for on 1 of 2 pages with digital text (1 could not be analysed): page:1." in doc["warnings"]
 
     def refused(*args):
         raise ValueError("SECRET")
     monkeypatch.setattr(tables, "read_pdf", refused)
     doc = extract("e.pdf", data)
     assert [u["locator"] for u in doc["units"]] == ["page:1", "page:2"]
-    assert doc["warnings"] == ["Tables were not looked for on 2 of 2 pages with digital text (2 could not be analysed)."]
+    assert doc["warnings"] == ["Tables were not looked for on 2 of 2 pages with digital text (2 could not be analysed): page:1, page:2."]
 
 
 # --- scans -----------------------------------------------------------------------
@@ -481,6 +506,7 @@ def test_a_grid_that_takes_too_long_keeps_the_text(extract, monkeypatch):
     started = time.monotonic()
     doc = extract("g.png", encode(draw_table(Scanned()).picture))
     assert time.monotonic() - started < 4 and any('"Freight"' in u["content"] for u in doc["units"])
+    assert "because it took too long: image:1." in str(doc["warnings"])
 
 
 @pytest.mark.parametrize("error", [True, False])
@@ -493,6 +519,7 @@ def test_an_error_or_a_long_table_search_keeps_the_text_of_a_scan(extract, monke
     monkeypatch.setattr(tables, "read_scan", broken)
     doc = extract("e.png", encode(draw_table(Scanned()).picture))
     assert any('"Freight"' in u["content"] for u in doc["units"]) and "SECRET" not in str(doc)
+    assert ("without clear columns" if error else "because it took too long: image:1.") in str(doc["warnings"])
 
 
 @pytest.mark.parametrize("column, message", [(2, "without clear columns"), (3, "a column may be missing")])
@@ -514,7 +541,7 @@ def grids(picture) -> tuple[list, bool]:
     def pixels() -> bytes:
         return bytes(quartz.CGDataProviderCopyData(quartz.CGImageGetDataProvider(quartz.CGBitmapContextCreateImage(context))))
     before = pixels()
-    return ocr._take_grids(context)[0], pixels() != before
+    return ocr._take_grids(context, tables.Budget(60))[0], pixels() != before
 
 
 def test_lines_are_erased_only_where_they_form_a_table():

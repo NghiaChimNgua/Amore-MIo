@@ -225,7 +225,7 @@ The running MCP server starts `extraction.py` from this folder for each import, 
 
 ## 2026-12-13 — Phase 3.0: approval and spend gate
 
-Reviewed and committed as `11fbe04`. The recommended limits were $1.00 per document task and $5.00 per project and day. **The owner set twice that on 2026-12-13: $2.00 and $10.00** in `config/settings.yaml`. The limits and the gate take effect at the next server start; every send still needs the owner's approval. `PHASE3_PLAN.md` section 3.0 has the owner's 80/20 policy, the basis for these numbers and the known limits.
+Reviewed and committed as `11fbe04`. The recommended limits were $1.00 per document task and $5.00 per project and day. **The owner set twice that on 2026-12-13: $2.00 and $10.00** in `config/settings.yaml`. The limits and the gate have been in force since Claude Desktop restarted that day; every send still needs the owner's approval. `PHASE3_PLAN.md` section 3.0 has the owner's 80/20 policy, the basis for these numbers and the known limits.
 
 ### Built
 
@@ -317,9 +317,11 @@ Checks (synthetic data, mock providers, `ORCHESTRA_ROOT` outside the project):
 
 The next start of the MCP server or any `orchestra` command in this folder migrates the production database from v4 to v6. Back it up first. **Until Claude Desktop restarts, its running servers use the old code and enforce no cap.**
 
+Done: Claude Desktop was restarted on 2026-12-13. The production database is at v6, every earlier row is unchanged, and the gate and the caps are active.
+
 ## 2026-12-13 — Phase 3.3: tables and charts (local)
 
-Not yet reviewed. No schema change, and no change to `gate.py`, `budget.py`, the settings or the MCP server. The owner asked for local extraction only, so sending a picture to a cloud vision model is not built.
+Committed as `f85b1e6`. The review found one problem, described at the end of this entry. No schema change, and no change to `gate.py`, `budget.py`, the settings or the MCP server. The owner asked for local extraction only, so sending a picture to a cloud vision model is not built.
 
 ### Built
 
@@ -359,3 +361,18 @@ All work was done in a separate clone with `ORCHESTRA_ROOT` outside the project,
 ### Note for deployment
 
 `uv sync` was run in this folder before the code was changed, because a scan with a ruled table needs the new package. Do the same in any other copy. The running MCP server starts `extraction.py` from this folder for each import, so the change takes effect at the next import without a restart of Claude Desktop. Documents imported earlier do not change.
+
+### Fix after the review: one time budget for tables in scans
+
+Each scanned page had limits of its own: 2 s to find its grids and 3 s to rebuild its tables. The second one also applied to pages read after the 15 s for tables had passed. Several slow pages could therefore use up the 30 s of the import, and the text already read was lost. With four scanned pages and a simulated slow table step, that step took 12.0 s.
+
+- `tables.Budget` now holds the remaining time, and all table work on scanned pages draws on it: finding lines and grids, and rebuilding tables. It allows 5 s for all scanned pages together and ends in any case 15 s after the start of the PDF. The limits for a single page stay as upper bounds.
+- When it is used up, the remaining scans are read without any table work. Their regions and page text are stored as usual.
+- The search on digital pages keeps the same end at 15 s. It does not draw on the 5 s, because it runs last, when all text is there.
+- The warnings now name the pages left out, also for digital pages. A scan whose grid took too long, such as graph paper, is now reported too.
+
+Checks:
+
+- New test with four scanned pages, a digital page and a simulated slow table step: it failed on `f85b1e6` and passes now.
+- `uv run pytest -q -p no:cacheprovider`: 394 passed, 2 deselected (live tests), run once.
+- Not repeated: the comparison with public files, the accuracy and timing measurements, and the test with protections disabled.

@@ -12,6 +12,7 @@ import contextlib
 import math
 import re
 import signal
+import time
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field, replace
@@ -86,6 +87,28 @@ def time_limit(seconds: float):
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, before)
+
+
+class Budget:
+    """The time that all scanned pages of a document share for table work, and the moment when it ends in any case."""
+
+    def __init__(self, seconds: float, until: float = math.inf):
+        self.seconds, self.until = seconds, until
+
+    def left(self) -> float:
+        return min(self.seconds, self.until - time.monotonic())
+
+    @contextlib.contextmanager
+    def spend(self, at_most: float):
+        """Run table work for at most this long. Raises OutOfTime, at once if nothing is left."""
+        if self.left() <= 0:
+            raise OutOfTime
+        started = time.monotonic()
+        try:
+            with time_limit(min(at_most, self.left())):
+                yield
+        finally:
+            self.seconds -= time.monotonic() - started
 
 
 # --- ruled lines -----------------------------------------------------------------

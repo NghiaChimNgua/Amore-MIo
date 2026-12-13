@@ -4,10 +4,10 @@
 
 | Part | State |
 |---|---|
-| 3.1 Local intake and digital text extraction | Built, committed (`4505496`) and in use: production is at schema v4 |
-| 3.0 Data and cost gates | Built, reviewed and committed (`11fbe04`). Tested with synthetic files and mock providers only. The owner set the document limits and the daily provider caps on 2026-12-13. They take effect at the next server start |
+| 3.1 Local intake and digital text extraction | Built, committed (`4505496`) and in use. Production is at schema v6 |
+| 3.0 Data and cost gates | Built, reviewed and committed (`11fbe04`). Tested with synthetic files and mock providers only. The owner set the document limits and the daily provider caps on 2026-12-13. In force: the production server runs with the gate and the caps on schema v6 |
 | 3.2 Scanned documents and images (OCR) | Built, reviewed and committed (`39555e9`). One live smoke import worked; 33 of its 196 regions need a check against the original |
-| 3.3 Complex tables, charts and analysis handoff | Local part built, tested with generated and public sample files; not yet reviewed. Sending a picture to a cloud vision model is not built: the owner asked for local extraction only |
+| 3.3 Complex tables, charts and analysis handoff | Local part built and committed (`f85b1e6`), tested with generated and public sample files. The review found one problem, the time limit for tables in scans; it is fixed. Sending a picture to a cloud vision model is not built: the owner asked for local extraction only |
 
 ## Goal
 
@@ -188,7 +188,7 @@ Done:
 - [x] **Tables on digital PDF pages** (`orchestra/tables.py`): from ruled lines, from text positions where there are no lines, and from both where a grid has no line between some columns. Locator `page:3/table:1`. The page text is stored unchanged as before.
 - [x] **Tables in scans and images**: the same two methods on the OCR result. The lines of a table are erased before OCR, because Vision skipped 5% of the cells of ruled tables with them and 0.3% without. Pages and pictures without such a table reach OCR as before.
 - [x] **Doubtful layouts are reported, not guessed.** A rebuilt table always carries the warning to check it, and how it was built. Something printed in a cell that OCR did not read becomes `[unreadable]`, not an empty cell. A layout without clear columns, or a grid that cuts through words, stays plain text and is reported by page. So is a page with a drawing, and a table next to unread print.
-- [x] **The search for tables does not cost the text.** It stops 15 s after the start of a PDF, to leave room within the 30 s limit of 3.1, and takes at most 5 s for one scanned page. If it fails, the text of the page is stored without tables. Digital pages with the most digits come first. Warnings name the pages that were unclear and count those left out. The one case without a warning is a scan with a grid too dense to analyse, such as graph paper.
+- [x] **The search for tables has one time budget for the whole PDF.** It stops 15 s after the start of a PDF, to leave room within the 30 s limit of 3.1. All scanned pages together get at most 5 s of it, because their tables are worked out while the text of later pages is still unread. After that, scans are read without tables. Digital pages are searched last, those with the most digits first. Warnings name the pages that were unclear and the pages left out (the first 20, then a count).
 - [x] Analysis handoff: tables and charts go through the same gate as all other text, and can be selected alone (`page:3/table:1`, `sheet:Q1`). Each line sent carries its location, the request names the document's SHA-256, and the worker must return a location for each claim. `gate.py` and `budget.py` did not change.
 - [x] No schema change. No network use: extraction has the same isolated child process as before, and a test denies it all network access.
 - [x] Fixed on the way: about 1 to 5% of OCR imports failed at random in our runs with "The parser stopped unexpectedly", because macOS released OCR objects while Python was shutting down. The child now exits as soon as it has written its result.
@@ -212,7 +212,7 @@ Known limits:
 - [ ] A table that continues on the next page is stored as one table per page. A table of contents can be stored as a table.
 - [ ] Not read in Office files: newer chart types (waterfall, treemap, funnel and others, reported), charts in headers and text boxes (reported), and pivot table definitions.
 - [ ] Sideways text on a page is left out of tables without lines, and marked in tables with lines.
-- [ ] Long files: in 15 s the search covers about 110 to 190 dense digital pages, or 17 to 70 scanned pages. Scans take 2 to 20% longer than before during that time, so a scan that needed almost 30 s before can now be refused. Split it.
+- [ ] Long files: in 15 s the search covers about 110 to 190 dense digital pages, or 17 to 70 scanned pages. Scans take 2 to 20% longer than before during that time, and up to 5 s longer when their tables are hard to work out, so a scan that needs more than about 25 s for its text alone can be refused. Split it.
 - [ ] Sending a whole page sends its text and its tables. Select the table alone to avoid the repetition.
 
 Remaining:
