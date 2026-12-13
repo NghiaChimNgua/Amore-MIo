@@ -139,3 +139,246 @@ The acceptance test (`PHASE2_ACCEPTANCE_REPORT.md`) found three defects. All thr
 - After the move: `uv run pytest` 82 passed; `orchestra health --online` all OK.
 - Risk: Time Machine has no destination configured, so nothing backs up this folder. `storage/backups` sits on the same disk.
 
+
+## 2026-12-13 — get_plan cap 45 s → 40 s
+
+- Live polls from Claude Desktop with `wait_s=45` returned after 45.70 s and 45.92 s, over the 45 s acceptance limit. `MAX_WAIT_S` is now 40, which leaves room for polling and transport. `delegate_task` uses the same cap.
+- `uv run pytest`: 82 passed. MCP protocol harness: 24/24; a capped wait returned after 40.07 s (simulated provider).
+- Claude Desktop must restart to load the change. Not yet verified live.
+
+## 2026-12-13 — Phase 3.1: local document intake and extraction
+
+Built on an uncommitted draft (`orchestra/documents.py`, migration 4, two MCP tools, dependencies, `PHASE3_PLAN.md`). Reviewed and committed as `4505496`.
+
+### Changed from the draft
+
+- Parsers moved to `orchestra/extraction.py` and run in a child process: 30 s limit, empty environment, stdout kept away from the MCP stream. An import fits the 45 s tool-call limit from the Phase 2 report.
+- The file is copied first, and the copy is hashed and parsed, so the stored original always matches its SHA-256.
+- Error messages are fixed text. Parser errors can quote the document, and tool errors reach Claude Desktop.
+- Migration 4 gained `metadata` and `warnings`, and units have integer ids that keep reading order. It was edited in place because no real database had reached v4.
+- XLSX: a formula is recognised by its cell type, not by a leading `=`; array formulas keep their text and range; a wrong declared sheet size no longer cuts off cells; a date openpyxl cannot convert is reported instead of stored as `#VALUE!`.
+- PPTX groups and speaker notes are read. Merged table cells appear once. Unread parts are reported as warnings.
+- Office archives: encrypted and old binary files are told apart, every part's checksum is verified, XML document type declarations are refused.
+- Dependencies: pypdf 6.21.4, python-docx 1.2.0, openpyxl 3.1.5, python-pptx 1.0.2, locked in `uv.lock`.
+
+### Checks (commands and results)
+
+Every test ran with `ORCHESTRA_ROOT` set outside the project, so none could open the production database. Its dump hash was the same before and after the work, at schema v3.
+
+- `uv run pytest -q -p no:cacheprovider tests/test_documents.py`: 45 passed.
+- `uv run pytest -q -p no:cacheprovider`: 127 passed, 2 deselected (live tests).
+- `uv lock --check`: lock file up to date.
+- Migration 3 to 4 on a copy of the production backup: schema v4, `quick_check` ok, all existing rows identical in 7 tables.
+- Real `orchestra mcp` server over stdio in an isolated root, provider address unreachable: 11 tools; a 200,000-cell workbook imported in 3.1 s; duplicate and path refusal correct; 0 provider calls.
+- 60 files named `.pdf` from macOS and Homebrew: 55 read (976 pages, slowest 3.5 s); the 5 refused files are gzip data, not PDFs.
+- Not run: live provider tests, and the acceptance and recovery harnesses. `run_phase2_mcp.py` now expects 11 tools; that edit was tested later, in 3.2.
+
+### Note for deployment
+
+Done: the production database has been at v4 since 10:56 local time on 2026-12-13. It was backed up first and no existing row was lost.
+
+## 2026-12-13 — Phase 3.2: local OCR
+
+Reviewed and committed as `39555e9`. No schema change: migration 4 is deployed and its tables already hold confidence, warnings and metadata.
+
+### Built
+
+- `orchestra/ocr.py`: Apple Vision text recognition through pyobjc, on this Mac only. It draws PDF pages with Quartz at 300 dpi and returns text, confidence and bounding box per region.
+- `orchestra/extraction.py`: JPEG and PNG support; PDF pages without digital text go to OCR; warnings for uncertain regions, unreadable pages and unread pictures.
+- `orchestra/documents.py`: stores the confidence of each unit. Import rules, limits, duplicate detection and MCP responses are unchanged.
+- Dependencies: pyobjc-framework-Vision and pyobjc-framework-Quartz 13.1 (new), Pillow 13.0.0 (already installed through python-pptx, now declared).
+
+### Decisions
+
+- Apple Vision instead of Tesseract: nothing to install, and it supports Vietnamese (`vi-VT`) on this macOS.
+- Language correction is off. On the same 120 lines it made 12 errors at 33 px against 6 without it, and it replaces words.
+- Pillow decodes each image before OCR, because Apple's decoder accepts truncated files and returns a partly grey picture.
+- Vision reports only 0.3, 0.5 or 1.0. Below 0.6 a region is marked. Text under 14 px is marked as well, because at that size Vision misread digits at confidence 1.0. For scans in a PDF, the height counts in the scan's own pixels.
+- Scans are read one page at a time: four threads gave no useful gain.
+
+### Checks (commands and results)
+
+Every test ran with `ORCHESTRA_ROOT` set outside the project. No development command opened the production database, and its file hash was the same before and after.
+
+- `uv run pytest -q -p no:cacheprovider tests/test_documents.py tests/test_ocr.py`: 74 passed (29 new).
+- `uv run pytest -q -p no:cacheprovider`: 156 passed, 2 deselected (live tests).
+- `uv lock --check`: lock file up to date.
+- OCR under `sandbox-exec` with `(deny network*)` and an empty environment: correct Vietnamese text. This is also a test.
+- Synthetic lines with wrong digits, of 120 per font size: 61 at 8 px, 37 at 9 px, 9 at 10 px, 0 at 11, 12, 14, 16 and 33 px. Lines with any error: 29 at 12 px, 20 at 14 px, 11 at 16 px, 6 at 33 px.
+- Dense synthetic A4 scans: 1 page 0.7 s, 20 pages 7.7 s, 60 pages 25.4 s (peak 891 MB). Through the real MCP server in an isolated root: 60 pages in 22.9 s, 0 provider calls.
+- PDF with one 60,000 × 60,000 pixel picture: 27.0 s, peak 263 MB; the 30 s limit is what stops larger ones.
+- The same 60 system files named `.pdf` as in 3.1, network denied: 55 read, 976 pages, 12 of them sent to OCR; the same 5 refused.
+- `sandbox-exec -f isolated.sb .venv/bin/python tests/acceptance/run_phase2_mcp.py`: 24 PASS, 0 FAIL; 11 tools listed, capped wait 40.04 s. The macOS sandbox denied all access to `storage/` and all outside connections, checked before the run. The script uses its own root under `acceptance/phase2/roots/` and a simulated provider; its last part simulates a server restart there. This also tests the tool-count edit made in 3.1. The tracked `evidence/mcp.json` was kept as it was.
+- Not run: live provider tests, live recovery tests, and the scenario harness `run_phase2_scenarios.py`.
+
+### Live smoke import (2026-12-13, metadata only)
+
+After Claude Desktop restarted, the owner asked for one PNG to be imported into the production project through `import_document`.
+
+- Document `DOC-a98b46b4`: 196 OCR regions stored, **33 of them flagged for review** (low confidence, very small or unreadable text).
+- No import error. No task was delegated and no document text was returned or read.
+- This shows that the live path works. It does not measure accuracy: the recognised text has not been compared with the original.
+
+### Note for deployment
+
+The running MCP server starts `extraction.py` from this folder for each import, but keeps the old `documents.py` in memory. Until Claude Desktop restarts, it refuses images and would store scanned PDF pages without their confidence. The restart does not change the schema. Claude Desktop was restarted at 11:28 local time, before the smoke import.
+
+## 2026-12-13 — Phase 3.0: approval and spend gate
+
+Reviewed and committed as `11fbe04`. The recommended limits were $1.00 per document task and $5.00 per project and day. **The owner set twice that on 2026-12-13: $2.00 and $10.00** in `config/settings.yaml`. The limits and the gate have been in force since Claude Desktop restarted that day; every send still needs the owner's approval. `PHASE3_PLAN.md` section 3.0 has the owner's 80/20 policy, the basis for these numbers and the known limits.
+
+### Built
+
+- `orchestra/gate.py`: preview, owner approval, and the check before every send.
+- `orchestra approve PRV-...`: the owner's review in Terminal. No MCP tool can approve.
+- MCP tools `preview_document` and `send_document` (13 tools now).
+- Migration 5: one new table, `document_previews`. Needed because an approval must survive restarts and be used up in the same transaction that records the call. Migration 4 is unchanged.
+- `logged_call` and `Store.log_call` take a check that can refuse a call before it is recorded or sent.
+
+### Changes to existing behaviour
+
+- The ledger's `sent_bytes` and `sent_sha256` for DeepSeek now cover the whole request body (messages, model and settings) in real UTF-8. Vietnamese text was counted at up to three times its size before. Older rows keep their old values.
+- The "unexpected DeepSeek response shape" error no longer quotes the response.
+- For document tasks, provider error texts and the summary of a blocked worker stay out of the error fields, because those are copied to the audit log.
+
+### Decisions
+
+- A document task stores no document text in its `context`, because `get_task` returns that field over MCP. The worker rebuilds the request from the preview.
+- The approval code is the start of a hash over the whole request, its price and the limits, so it fits only the request that was shown.
+- The answer limit is stated in the request (64,000 tokens, DeepSeek's default with thinking). Without it, the cost has no upper bound.
+- The Terminal view shows control and hidden characters by number, for example `<U+202E>`, and marks every row of document text, so document text cannot forge what the owner reads.
+
+### Checks before the Codex review (commands and results)
+
+Built and tested in a separate copy with its own environment, because a server start in this folder would apply an unfinished migration to production. DeepSeek was a mock and all documents were synthetic.
+
+- `python -m pytest -q -p no:cacheprovider tests/test_gate.py`: 68 passed. Every refusal is checked for zero provider requests and no ledger row.
+- `python -m pytest -q -p no:cacheprovider`: 224 passed, 2 deselected (live tests).
+- Seventeen protections were disabled one at a time, and a test failed each time. At first the test for two simultaneous sends did not notice a missing write lock; it now does.
+- Full flow through a real MCP server and a real terminal, in a sandbox that denies the network and the production `storage/`: refused before approval, sent after it, fingerprints equal, no document text in the audit log.
+- `tests/acceptance/run_phase2_mcp.py` in the copy, same sandbox: 24 PASS, 0 FAIL, 13 tools.
+- The v4 code opened the upgraded test database, read it and wrote to it.
+- Not run: live provider tests, live recovery tests and `run_phase2_scenarios.py`.
+
+### Changes after the Codex review
+
+1. **Reading the exact text is now part of every approval.** Before, `orchestra approve` could approve without showing it, because `--text` was optional. The option is gone. The command shows the whole outgoing text one screen at a time, then the preview facts, and only then the approval code. Typing the code at an earlier prompt approves nothing. The command also refuses when its output is not a terminal; before, it checked only the input.
+2. **The day limit now covers document sends only.** Before, ordinary tasks used up the limit but were not stopped by it. Now `document_project_day_limit_usd` counts every DeepSeek attempt and every release to Claude Desktop of the project on the local calendar day, at the recorded cost or else at the reserved maximum. Ordinary tasks neither count nor are stopped. The check and the reservation are still one transaction.
+
+The limits stay at $2.00 and $10.00. Migration 5, the approval binding, the fingerprints and the refusal rules did not change.
+
+Checks (synthetic documents, mock DeepSeek, `ORCHESTRA_ROOT` outside the project):
+
+- `uv run pytest -q -p no:cacheprovider tests/test_gate.py`: 84 passed.
+- `uv run pytest -q -p no:cacheprovider`: 240 passed, 2 deselected (live tests).
+- `uv lock --check` and `git diff --check`: exit 0.
+- In the separate copy, 18 protections were disabled one at a time, and a test failed each time. They include: text not shown, only the first screen shown, code shown early, output redirected, ordinary tasks counted, failed sends not counted, UTC day instead of local day, and no write lock.
+- In the same copy, in a sandbox that denies the network and the production `storage/`: a real MCP server and a real terminal. Piped input, redirected output and no terminal were each refused with exit 1. The approval showed the text over several screens before the code, the send worked after it, the Claude Desktop fingerprint matched, and the audit log held no document text.
+- `tests/acceptance/run_phase2_mcp.py`, same copy and sandbox: 24 PASS, 0 FAIL, 13 tools.
+- Not run: live provider tests, live recovery tests and `run_phase2_scenarios.py`.
+
+### Hard daily caps per project and provider
+
+Reviewed and committed as `11fbe04`. The owner asked for separate caps on every billable call: **CNY 20 per project and day for DeepSeek, USD 10 per project and day for the Anthropic API**, with costs converted at **6.82 CNY per USD**. The rate was 6.70 at first; the owner approved 6.82 the same day, because DeepSeek's price lists in yuan and dollars are 6.818 apart. Settings: `deepseek_project_day_limit_cny`, `anthropic_project_day_limit_usd`, `usd_to_cny_rate`. Both document limits stay ($2.00 and $10.00).
+
+Built:
+
+- `orchestra/budget.py`: caps, conversion, the maximum of a call, and the check. `logged_call` runs the check in the transaction that records the call, so it covers every DeepSeek and Anthropic call.
+- Migration 6: `api_calls.reserved_usd` (the maximum, held until the real cost is known) and `api_calls.billing` (`metered` or `non-metered`). Migrations 1 to 5 are unchanged.
+- `orchestra usage`, `orchestra_status`, `orchestra health` and the document preview show the caps. Refusals are in the audit log as `budget.refused`.
+
+Changes to existing behaviour:
+
+- A billable call without an existing project is refused. `orchestra ask` now needs `--project`.
+- Every DeepSeek request states its answer limit: 64,000 tokens, or 128,000 at effort `max`. These are DeepSeek's defaults, so answers do not get shorter.
+- Claude calls: the SDK's own retries are off, because they would bypass the cap and the ledger. `complete()` retries as often as before (`max_retries`), and each attempt is checked and recorded. The waits are fixed (2 s, 4 s) and do not follow the `retry-after` header.
+- The recorded cost of a Claude call now includes an attempt that was declined before a fallback model answered. Before, only the last attempt was counted. A final refusal now has its cost recorded too.
+- The ledger fingerprint of a Claude call now covers all request settings, as for DeepSeek.
+- An answer without token counts is recorded with an unknown cost instead of 0.
+- Changing a cap or the rate invalidates open document approvals.
+
+Decisions:
+
+- An error answer keeps its reservation, also a 429 or 503. DeepSeek's documentation says that it bills the input of a request rejected by its safety review (HTTP 400), and no statement was found that other errors are free. The exceptions are certain: nothing was sent, or the key was rejected.
+- Calls recorded before migration 6 without a cost count at their maximum on the day they were made.
+- The exchange rate must be from 5 to 10, so that a reversed rate (0.149) or a lost decimal point cannot switch the cap off.
+
+Checks (synthetic data, mock providers, `ORCHESTRA_ROOT` outside the project):
+
+- `uv run pytest -q -p no:cacheprovider tests/test_budget.py tests/test_gate.py`: 167 passed (80 and 87).
+- `uv run pytest -q -p no:cacheprovider`: 323 passed, 2 deselected (live tests).
+- `uv lock --check` and `git diff --check`: exit 0.
+- In the separate copy, 26 protections were disabled one at a time, and a test failed each time.
+- In the same copy, in a sandbox that denies the network and the production `storage/`: the real MCP server and Terminal flow worked as before; `tests/acceptance/run_phase2_mcp.py`: 24 PASS, 0 FAIL; `tests/acceptance/run_phase2_scenarios.py`: 81 PASS, 0 FAIL.
+- The v4 code opened a v6 test database, read it and wrote to it.
+- Not run: live provider tests and live recovery tests.
+
+### Note for deployment
+
+The next start of the MCP server or any `orchestra` command in this folder migrates the production database from v4 to v6. Back it up first. **Until Claude Desktop restarts, its running servers use the old code and enforce no cap.**
+
+Done: Claude Desktop was restarted on 2026-12-13. The production database is at v6, every earlier row is unchanged, and the gate and the caps are active.
+
+## 2026-12-13 — Phase 3.3: tables and charts (local)
+
+Reviewed and committed as `f85b1e6`, with the review fixes `0bcd73f` (one time budget for tables in scans) and `8f701e8` (its test), described at the end of this entry. No schema change, and no change to `gate.py`, `budget.py`, the settings or the MCP server. The owner asked for local extraction only, so sending a picture to a cloud vision model is not built.
+
+### Built
+
+- `orchestra/charts.py`: values, names, axes and categories of charts in DOCX, XLSX and PPTX, from the copy that Office stores in the chart.
+- `orchestra/tables.py`: tables on digital PDF pages and in OCR results, from ruled lines, text positions, or both.
+- `orchestra/extraction.py`: merged cells, nested Word tables, named Excel tables, chart sheets, the new warnings, and the time limit for the table search. Existing units keep their locators and form. New ones are `table` and `table_structure`; chart units now hold the values.
+- `orchestra/ocr.py`: returns word positions and the grids of ruled tables along with the regions, and erases the lines of tables before OCR. Photos are drawn upright before OCR.
+- Dependency: `pdfplumber` 0.11.11 (MIT), with `pdfminer.six`, `pypdfium2` and `charset-normalizer`. The OSV database listed no vulnerability for these versions.
+
+### Fixed
+
+- **OCR imports failed at random.** Objects of Apple Vision are released on a macOS thread. When that happened while Python was shutting down, macOS killed the child after it had done its work, and the import was refused with "The parser stopped unexpectedly". The bug came with 3.2. On the public files below, 9 to 19 of 412 runs of the old code failed this way. The child now writes its result and exits at once: 0 of 1,000 runs of five affected files failed, against 4 of 300 before.
+
+### Decisions
+
+- pdfplumber instead of PyMuPDF (AGPL licence) and Camelot (needs OpenCV, and does not read scans).
+- One method for text positions serves both PDFs and OCR, so a scan needs no second dependency.
+- Real files showed errors that generated ones did not, all fixed: boxes behind lines of text counted as a grid (91 false tables in one licence text); a grid without lines between some columns put five values into one cell; edges in dark screenshots were erased as lines, which damaged the text around them in 19 of 338 pictures; and a grid of icons without any text made the import fail. Now only lines that form a table are erased, and an error in the table search never stops an import.
+- An instruction to cite locations was tried in `gate.py` and removed. The worker already has to return a location for each claim, and a changed request text would have made every preview of the running server out of date until Claude Desktop restarts.
+
+### Checks (commands and results)
+
+All work was done in a separate clone with `ORCHESTRA_ROOT` outside the project, with generated files and public sample files. Production data was not opened.
+
+- `uv run pytest -q -p no:cacheprovider tests/test_charts.py tests/test_tables.py tests/test_ocr.py tests/test_documents.py`: 144 passed.
+- `uv run pytest -q -p no:cacheprovider`: 393 passed, 2 deselected (live tests). 70 tests are new.
+- The same suite in a sandbox that denies the network and the production `storage/`: 391 passed. The other 2 start a sandbox of their own, which macOS does not allow inside another one.
+- `uv lock --check` and `git diff --check`: exit 0.
+- In a separate copy, 45 protections were disabled one at a time. The first rounds found 11 without a test. Tests were added, and a test now fails for each one. The cap on chart points was checked on its own: without it, the test with a chart that claims four billion points did not end and was stopped by hand.
+- 412 public PDFs from macOS and Homebrew (1,770 pages), old code against new: no file newly refused, the text of every page and all OCR regions unchanged, 90 tables in 19 files, 72 of them in one manual. Only the first rows of four tables were checked by eye: they were right, apart from a centred heading placed in one column, and one of the four was a table of contents.
+- 400 public pictures from the same places: no picture newly refused; the text differs in 4 of the 338 that were read, and one of the 4 holds a table.
+- Extreme pictures (graph paper, a 24 by 60 cell sheet, hatching, bricks, noise, black): at most 2.3 s. The old code read nothing on the sheet; the new one finds all its rows and columns and all digits, but in 178 of 1,440 numbers a period instead of the comma. Such a table now carries a warning.
+- Accuracy on generated tables: see `PHASE3_PLAN.md`, section 3.3.
+- Time, old against new: 40 dense scanned pages 20.6 s and 21.1 s; 40 scanned pages with one table each 6.9 s and 8.3 s; 600 digital text pages 1.9 s and 15.4 s, of which 187 were searched. When the Mac was busy, the first one took 34 s and 35 s, so it was refused with both versions. A workbook with 190,000 cells: 4.5 s and 4.0 s.
+- Not run: live provider tests, live recovery tests, and the scripts in `tests/acceptance/`, because the server and the worker did not change. Real scans and real business documents were not measured.
+
+### Note for deployment
+
+`uv sync` was run in this folder before the code was changed, because a scan with a ruled table needs the new package. Do the same in any other copy. The running MCP server starts `extraction.py` from this folder for each import, so the change takes effect at the next import without a restart of Claude Desktop. Documents imported earlier do not change.
+
+### Fix after the review: one time budget for tables in scans
+
+Each scanned page had limits of its own: 2 s to find its grids and 3 s to rebuild its tables. The second one also applied to pages read after the 15 s for tables had passed. Several slow pages could therefore use up the 30 s of the import, and the text already read was lost. With four scanned pages and a simulated slow table step, that step took 12.0 s.
+
+- `tables.Budget` now holds the remaining time, and all table work on scanned pages draws on it: finding lines and grids, and rebuilding tables. It allows 5 s for all scanned pages together and ends in any case 15 s after the start of the PDF. The limits for a single page stay as upper bounds.
+- When it is used up, the remaining scans are read without any table work. Their regions and page text are stored as usual.
+- The search on digital pages keeps the same end at 15 s. It does not draw on the 5 s, because it runs last, when all text is there.
+- The warnings now name the pages left out, also for digital pages. A scan whose grid took too long, such as graph paper, is now reported too.
+
+Checks:
+
+- New test with four scanned pages, a digital page and a simulated slow table step: passed.
+- Old behaviour, shown once by hand: a draft of this test ran against the code of `f85b1e6` with `raising=False`, because that code has no `SCANS_TABLES_S`. The slow step was called on all four pages and stopped after 3.0 s each, 12.0 s in all, so the draft failed on the time spent. The committed test cannot show this: on `f85b1e6` it stops at the missing setting, before any page is read.
+- Follow-up to the test: it could pass without any call of the slow step. It now requires exactly one call, which uses up the budget, and checks the OCR text and page text of the pages read after it.
+- `uv run pytest -q -p no:cacheprovider`: 394 passed, 2 deselected (live tests), run once.
+- Not repeated: the comparison with public files, the accuracy and timing measurements, and the test with protections disabled.
+
+## 2026-12-13 — Evidence of the Phase 2 live acceptance sanitized
+
+In `acceptance/phase2/evidence/cap-40s/` and `live-desktop-20261213.md`, personal machine details were replaced with placeholders: `<project>` for the absolute path of this folder and `<host>` for the local host name, as in the other evidence files that use them, and `<backups>` for the backup folder outside the project. Nothing else in these files changed: results, times, process numbers and file names are as recorded. The earlier versions remain in the Git history.

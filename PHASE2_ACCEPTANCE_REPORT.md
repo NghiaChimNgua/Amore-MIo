@@ -377,3 +377,66 @@ Defects 3–5 from section 10 were fixed and re-tested. No other behaviour chang
 - **Blocking:** Claude Desktop has not loaded the server; the manual test (section 11) is not done (rows 3c, 3d).
 - **Not verified:** Claude API mode live (row 8a; no credential).
 
+
+## 15. Live Claude Desktop tests (2026-12-13)
+
+Evidence: `acceptance/phase2/evidence/live-desktop-20261213.md`. The calls came from the Code tab of the Claude Desktop app, not from a normal Chat.
+
+| # | Criterion | Earlier | Now |
+|---|---|---|---|
+| 3c | Claude Desktop has loaded the server | NOT VERIFIED | **PASS**: 4 `mcp.start` audit rows, server processes are children of `Claude.app` |
+| 3d | Tools used from Claude Desktop | NOT VERIFIED | **PASS in the Code tab** (391 and 152,881, attempt 1 each). **NOT VERIFIED in a normal Chat** |
+| §11 step 8 | Live long-running task (Test A) | NOT VERIFIED | Completed on attempt 1 after 113.9 s; two polls returned RUNNING; no client timeout. Those two polls took 45.70 s and 45.92 s, so the 45 s limit was missed by under 1 s |
+| §11 step 9 | Live restart and recovery (Test B) | NOT VERIFIED | Not started |
+
+Test A cost $0.0535, against an estimate of $0.01 to $0.02. The production database passed `quick_check` afterwards and no existing row changed.
+
+## 16. Live restart and recovery, Test B (2026-12-13)
+
+Evidence: `acceptance/phase2/evidence/live-desktop-20261213.md`. This replaces the "Not started" entry for Test B in section 15.
+
+| # | Criterion | Result |
+|---|---|---|
+| §11 step 9 | Live restart and recovery | **PASS.** Claude Desktop was quit 72 s into a live DeepSeek call and reopened 12 s later. The new server logged `worker lost`, re-queued the task, and it COMPLETED on attempt 2 without resubmission |
+| 4h | Crash recovery | Simulated earlier; now also confirmed with the real service for an app quit |
+
+- **Cost:** $0.0214 measured for attempt 2. The interrupted call stays `started` in the ledger with no cost; estimate about $0.03 if billed. This confirms risk D4.
+- **Output length:** the recovered result has 1,913 words against about 3,000 requested. The runtime does not check length.
+- **Database:** `quick_check=ok`; no existing row changed.
+- **Still not verified:** tools used from a normal Chat (3d), and Claude API mode live (8a).
+
+## 17. `get_plan` cap lowered to 40 s (2026-12-13)
+
+Test A showed full 45 s waits returning after 45.70 s and 45.92 s. At the owner's decision, `MAX_WAIT_S` in `orchestra/integrations/claude_desktop_mcp.py` went from 45 to 40. It applies to `get_plan` and `delegate_task`. The tool descriptions, README and harness check were updated to match. Evidence: `acceptance/phase2/evidence/cap-40s/`.
+
+| Check | Result |
+|---|---|
+| Offline suite | PASS: 82 passed, 2 deselected |
+| MCP protocol harness (simulated provider) | PASS: 24/24; `wait_s=999` returned after 40.07 s |
+| Production database | Unchanged by these tests (same dump hash), `quick_check=ok` |
+| Full wait from Claude Desktop with live DeepSeek | **NOT VERIFIED.** Claude Desktop must restart to load the new cap |
+
+The Test A result in section 15 stands as recorded.
+
+## 18. Live run after the cap change, Test C (2026-12-13)
+
+Evidence: `acceptance/phase2/evidence/live-desktop-20261213.md`.
+
+| # | Criterion | Result |
+|---|---|---|
+| 3d | Tools used from a normal Chat | Plan `PLAN-8a522c0f`, submitted by the owner, COMPLETED on attempt 1 after 73 s. Local records are consistent with a normal Chat but cannot prove it |
+| Section 17 | Full wait returns within 45 s, live | **NOT VERIFIED**: `get_plan` calls are not logged locally. The restarted server does state the 40 s cap |
+
+Cost $0.0283. The database passed `quick_check`; no existing row changed.
+
+## 19. Owner confirmation of the Chat run (2026-12-13)
+
+The owner confirmed that Test C ran in a normal Chat with no errors. This updates section 18.
+
+| # | Criterion | Result |
+|---|---|---|
+| 3d | Tools used from a normal Chat | **PASS**: owner's observation, plus plan `PLAN-8a522c0f` COMPLETED on attempt 1 |
+| §11 step 8 | No client timeout in a normal Chat | **PASS**: owner's observation, 73 s task |
+| Section 17 | Full wait returns within 45 s, live | **NOT VERIFIED**: poll count and durations were not recorded. Simulated: 40.07 s |
+
+Both blocking items in section 10 are now cleared. Still open: Claude API mode live (8a), and the live duration of a full 40 s wait.

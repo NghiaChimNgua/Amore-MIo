@@ -60,9 +60,10 @@ async def main() -> None:
     async with Client(params()) as c:
         tools = (await c.list_tools()).tools
         names = sorted(t.name for t in tools)
-        check("9 tools listed", names == sorted(["orchestra_status", "create_project", "list_projects", "list_plans",
+        check("13 tools listed", names == sorted(["orchestra_status", "create_project", "list_projects", "list_plans",
                                                   "submit_plan", "get_plan", "delegate_task", "cancel_plan",
-                                                  "get_task"]), names)
+                                                  "get_task", "import_document", "list_documents",
+                                                  "preview_document", "send_document"]), names)
         check("every tool has a description and input schema",
               all(t.description and t.input_schema for t in tools))
         log.append({"tool_schemas": {t.name: t.input_schema for t in tools}})
@@ -122,7 +123,7 @@ async def main() -> None:
                                                    "tasks": [{"key": "z1", "title": "z1|sleep_first=70",
                                                               "instructions": "very long"}]})
         err, z, dt = await call(c, "get_plan", {"plan_id": zp["plan_id"], "wait_s": 999})
-        check("get_plan wait is capped at 45 s", not z["settled"] and 44 <= dt <= 50, dt)
+        check("get_plan wait is capped at 40 s and returns within 45 s", not z["settled"] and 39 <= dt < 45, dt)
         err, lpl, _ = await call(c, "list_plans", {"project_id": pid})
         check("list_plans shows all 4 plans", not err and len(lpl["plans"]) == 4, len(lpl["plans"]))
     # The client closed: the server process is gone while z1 was RUNNING (as when Claude Desktop quits).

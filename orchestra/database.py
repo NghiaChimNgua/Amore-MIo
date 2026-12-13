@@ -14,7 +14,7 @@ import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator
 
 STATUSES = ("PENDING", "ASSIGNED", "RUNNING", "REVIEW", "COMPLETED",
             "BLOCKED", "FAILED", "ESCALATED", "CANCELLED")
@@ -162,6 +162,56 @@ MIGRATIONS = [
     DROP TABLE api_calls;
     ALTER TABLE api_calls_v3 RENAME TO api_calls;
     CREATE INDEX api_calls_project ON api_calls(project_id);
+    """,
+    # 4: local document originals and source-addressable extracted units (ids keep reading order).
+    f"""
+    CREATE TABLE documents (
+        id            TEXT PRIMARY KEY,
+        project_id    TEXT NOT NULL REFERENCES projects(id),
+        original_name TEXT NOT NULL,
+        media_type    TEXT NOT NULL,
+        byte_size     INTEGER NOT NULL CHECK (byte_size >= 0),
+        sha256        TEXT NOT NULL,
+        local_path    TEXT NOT NULL,
+        metadata      TEXT NOT NULL DEFAULT '{{}}',
+        warnings      TEXT NOT NULL DEFAULT '[]',
+        ingested_at   TEXT NOT NULL DEFAULT {_NOW},
+        UNIQUE(project_id, sha256)
+    );
+    CREATE INDEX documents_project ON documents(project_id, ingested_at);
+    CREATE TABLE document_units (
+        id                INTEGER PRIMARY KEY,
+        document_id       TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+        unit_type         TEXT NOT NULL,
+        locator           TEXT NOT NULL,
+        content           TEXT NOT NULL,
+        extraction_method TEXT NOT NULL,
+        confidence        REAL CHECK (confidence IS NULL OR (confidence >= 0 AND confidence <= 1)),
+        warnings          TEXT NOT NULL DEFAULT '[]',
+        UNIQUE(document_id, locator, unit_type)
+    );
+    """,
+    # 5: one row per document request the owner is asked to approve (orchestra/gate.py).
+    f"""
+    CREATE TABLE document_previews (
+        id             TEXT PRIMARY KEY,
+        project_id     TEXT NOT NULL REFERENCES projects(id),
+        document_id    TEXT NOT NULL REFERENCES documents(id),
+        destination    TEXT NOT NULL CHECK (destination IN ('deepseek','claude-desktop')),
+        parts          TEXT NOT NULL,
+        instructions   TEXT NOT NULL,
+        max_cost_usd   REAL NOT NULL CHECK (max_cost_usd > 0),
+        binding_sha256 TEXT NOT NULL,
+        status         TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','declined','used')),
+        created_at     TEXT NOT NULL DEFAULT {_NOW}
+    );
+    """,
+    # 6: what a call may cost at most, held until its real cost is known (orchestra/budget.py), and whether it is
+    # billed per call at all. Claude Desktop is a subscription, so a release to it is 'non-metered'.
+    """
+    ALTER TABLE api_calls ADD COLUMN reserved_usd REAL;
+    ALTER TABLE api_calls ADD COLUMN billing TEXT NOT NULL DEFAULT 'metered'
+        CHECK (billing IN ('metered','non-metered'));
     """,
 ]
 
@@ -470,10 +520,14 @@ class Store:
 
     # --- cloud calls -------------------------------------------------------
 
-    def log_call(self, **fields) -> int:
+    def log_call(self, check: Callable[[sqlite3.Connection, dict], None] | None = None, **fields) -> int:
+        """Record a call. `check` runs first, under the write lock, and refuses the call by raising."""
         cols = ", ".join(fields)
         marks = ", ".join("?" * len(fields))
         with self.connect() as c:
+            if check:
+                c.execute("BEGIN IMMEDIATE")  # two calls at once cannot both use the last of a limit
+                check(c, fields)
             return c.execute(f"INSERT INTO api_calls ({cols}) VALUES ({marks})", tuple(fields.values())).lastrowid
 
     def finish_call(self, call_id: int, **fields) -> None:
@@ -491,8 +545,9 @@ class Store:
         where, args = ("WHERE project_id=?", (project_id,)) if project_id else ("", ())
         with self.connect() as c:
             return [dict(r) for r in c.execute(
-                "SELECT provider, model, COUNT(*) AS calls, SUM(status='error') AS errors,"
+                "SELECT provider, model, billing, COUNT(*) AS calls, SUM(status='error') AS errors,"
                 " SUM(status='started') AS unfinished,"
                 " SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens,"
-                " SUM(cache_read_tokens) AS cache_read_tokens, ROUND(SUM(cost_usd), 4) AS cost_usd"
-                f" FROM api_calls {where} GROUP BY provider, model ORDER BY cost_usd DESC", args)]
+                " SUM(cache_read_tokens) AS cache_read_tokens, ROUND(SUM(cost_usd), 4) AS cost_usd,"
+                " ROUND(TOTAL(reserved_usd) FILTER (WHERE cost_usd IS NULL), 4) AS reserved_usd"
+                f" FROM api_calls {where} GROUP BY provider, model, billing ORDER BY cost_usd DESC", args)]
