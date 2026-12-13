@@ -500,4 +500,15 @@ One paid DeepSeek task, sent through the live MCP server with a short made-up te
 - 756 uncached input, 0 cached input and 810 output tokens, 9.1 s. Recorded cost $0.002103, which is half of $0.004206 at the peak price. Both figures were calculated again from the stored tokens, outside the runtime.
 - The reservation was $0.2587, the maximum at the full peak price.
 - The task was `COMPLETED` on the first attempt, with both findings `sourced`.
-- Not shown by this call: a call in or across peak hours, cached input, and what DeepSeek really charged.
+- Not shown by this call: a call in or across peak hours, or cached input. The charge was checked afterwards, see below.
+
+### Check against DeepSeek's bill (2026-12-13)
+
+The owner signed in to DeepSeek's usage page, and it was read without a provider call. It shows requests, tokens and charges per hour, not per call.
+
+- The hour of the real call above holds one request: `deepseek-v4-pro`, 756 uncached, 0 cached and 810 output tokens, the same as in the ledger. The charge was CNY 0.014337, exactly the off-peak price of V4-Pro in yuan. The ledger's $0.002103 is CNY 0.014341 at 6.82, which is 0.03% more.
+- At V4.1-Flash prices it would have been CNY 0.0040, and at the full V4-Pro price CNY 0.0287. So the Flash prices from DeepSeek's news of 2026-09-10 were not applied.
+- The 10 requests of that day until about 22:00 local time cost CNY 0.5187 together. The charge of every hour is exactly the off-peak price of V4-Pro, including 3,200 cached tokens.
+- A call that was cut off that morning during the Phase 2 acceptance test was billed at about CNY 0.097: the charge of its hour without the two finished calls. The ledger holds CNY 1.76 for it, so the reservation was on the safe side.
+- Two of the 10 requests are not in the production ledger. They used the same API key, and their origin was not checked. The caps do not count such calls.
+- Not shown: charges in peak hours, since that day was a Sunday, and which model answered behind the name `deepseek-v4-pro`.
