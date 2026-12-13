@@ -163,6 +163,34 @@ MIGRATIONS = [
     ALTER TABLE api_calls_v3 RENAME TO api_calls;
     CREATE INDEX api_calls_project ON api_calls(project_id);
     """,
+    # 4: local document originals and source-addressable extracted units (ids keep reading order).
+    f"""
+    CREATE TABLE documents (
+        id            TEXT PRIMARY KEY,
+        project_id    TEXT NOT NULL REFERENCES projects(id),
+        original_name TEXT NOT NULL,
+        media_type    TEXT NOT NULL,
+        byte_size     INTEGER NOT NULL CHECK (byte_size >= 0),
+        sha256        TEXT NOT NULL,
+        local_path    TEXT NOT NULL,
+        metadata      TEXT NOT NULL DEFAULT '{{}}',
+        warnings      TEXT NOT NULL DEFAULT '[]',
+        ingested_at   TEXT NOT NULL DEFAULT {_NOW},
+        UNIQUE(project_id, sha256)
+    );
+    CREATE INDEX documents_project ON documents(project_id, ingested_at);
+    CREATE TABLE document_units (
+        id                INTEGER PRIMARY KEY,
+        document_id       TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+        unit_type         TEXT NOT NULL,
+        locator           TEXT NOT NULL,
+        content           TEXT NOT NULL,
+        extraction_method TEXT NOT NULL,
+        confidence        REAL CHECK (confidence IS NULL OR (confidence >= 0 AND confidence <= 1)),
+        warnings          TEXT NOT NULL DEFAULT '[]',
+        UNIQUE(document_id, locator, unit_type)
+    );
+    """,
 ]
 
 

@@ -2,7 +2,7 @@
 
 A personal multi-agent research runtime for macOS. Claude Opus conducts. DeepSeek workers execute delegated tasks. A local Python runtime keeps every project, task, result, token count and cost in SQLite, independent of any chat history.
 
-**Status: Phases 1–2 (core infrastructure, agent orchestration).** Working today: persistent storage, both provider adapters, the Claude Desktop MCP server, mode switching, Keychain secrets, health checks, plans with task dependencies, a parallel worker pool with retry and crash recovery, the api-mode conductor, the CLI, and 82 tests. Phases 3–7 (document intelligence, evidence registry, quality gate, cost tuning, dashboard, benchmarks) are not built yet.
+**Status: Phases 1–2 (core infrastructure, agent orchestration) and Phase 3.1 (local document import and extraction, awaiting review).** Working today: persistent storage, both provider adapters, the Claude Desktop MCP server, mode switching, Keychain secrets, health checks, plans with task dependencies, a parallel worker pool with retry and crash recovery, the api-mode conductor, the CLI, local import and text extraction for PDF, DOCX, XLSX and PPTX, and 127 offline tests. Not built yet: the rest of Phase 3 (approval and cost gates for sending document content, OCR, complex tables and charts) and Phases 4–7 (evidence registry, quality gate, cost tuning, dashboard, benchmarks).
 
 ## Requirements
 
@@ -69,8 +69,10 @@ MCP tools:
 | `delegate_task` | One task: queues it and waits up to 40 s for the result |
 | `cancel_plan` | Cancels tasks that have not started |
 | `get_task` | Full record of one task |
+| `import_document` | Imports one PDF, DOCX, XLSX or PPTX from the inbox, by filename; returns file facts, never the text |
+| `list_documents` | File facts and parser warnings for a project's documents; never the text |
 
-Waits stop at 40 s so that tools return within 45 s, below the usual MCP client timeout; for longer work Claude calls `get_plan` again. The server has no file, shell or delete tools. Workers have no web or file access either: Claude must pass the source material a task needs as `context`.
+Waits stop at 40 s so that tools return within 45 s, below the usual MCP client timeout; for longer work Claude calls `get_plan` again. The server has no shell or delete tools, and reads files only from the document inbox. Workers have no web or file access either: Claude must pass the source material a task needs as `context`.
 
 Example prompt in Claude Desktop: *"Create an Orchestra project 'EV battery supply chain'. Plan three tasks: lithium refining capacity by country, cathode material price trends 2020–2025, and a supply-risk assessment that depends on the first two. Wait for the plan, then synthesise."*
 
@@ -111,6 +113,20 @@ Reusing an `idempotency_key` on `submit_plan` or `delegate_task` returns the ear
 
 Task statuses: `PENDING, ASSIGNED, RUNNING, REVIEW, COMPLETED, BLOCKED, FAILED, ESCALATED, CANCELLED`. Allowed transitions are enforced in `orchestra/database.py`. `COMPLETED` and `CANCELLED` are final. `REVIEW` and `ESCALATED` arrive with the review engine (Phase 4).
 
+## Import documents (local only)
+
+1. Put a PDF, DOCX, XLSX or PPTX in `storage/documents/inbox/`.
+2. In Claude Desktop, ask: *"Import report.pdf into project PRJ-xxxxxxxx."*
+
+Local parsers extract the text with its source location (page, paragraph or table, sheet and cell, slide and shape) into SQLite. Nothing is sent to Claude, DeepSeek or any other service, and no MCP tool returns the text. The inbox file stays where it is; a copy named by its SHA-256 goes to `storage/documents/originals/`.
+
+- Spreadsheet formulas and the values Excel stored for them are kept separately. Nothing is calculated.
+- Importing the same content twice into one project returns the first record.
+- Encrypted, malformed, oversized and unsupported files are refused and leave no record. Limits are in `config/settings.yaml`.
+- Parts that are not read (for example headers, pictures or scanned pages) are listed as warnings. OCR is not implemented.
+
+See `PHASE3_PLAN.md` for what is built and what remains.
+
 ## API mode: one command
 
 ```bash
@@ -122,7 +138,7 @@ Claude plans (structured JSON output), the worker pool runs the plan, then Claud
 
 ## Configuration
 
-- `config/settings.yaml`: mode, data directory, timeouts, retries, worker pool size, attempts per task, tasks per plan, minimum free disk.
+- `config/settings.yaml`: mode, data directory, timeouts, retries, worker pool size, attempts per task, tasks per plan, document size limits, minimum free disk.
 - `config/models.yaml`: conductor and worker models, provider URLs, prices.
 
 Current defaults: conductor `claude-opus-5-5` at effort `high` with server-side refusal fallback on; worker `deepseek-v4-pro` with reasoning effort `high`. Prices were checked on 2026-12-12. DeepSeek charges half off-peak; cost estimates use peak rates, so they are an upper bound.
@@ -133,8 +149,9 @@ Every distinct configuration is stored once in the `config_versions` table.
 
 Everything lives in `storage/` (set `data_dir` to move it):
 
-- `storage/orchestra.db`: SQLite in WAL mode. Tables: `projects`, `plans`, `tasks`, `task_deps`, `api_calls`, `audit_log`, `config_versions`. Schema migrations are numbered and applied automatically, one process at a time.
+- `storage/orchestra.db`: SQLite in WAL mode. Tables: `projects`, `plans`, `tasks`, `task_deps`, `api_calls`, `audit_log`, `config_versions`, `documents`, `document_units`. Schema migrations are numbered and applied automatically, one process at a time.
 - `storage/outputs/`: reports written in api mode.
+- `storage/documents/`: `inbox/` for files to import, `originals/` for stored copies. Extracted text is in the database.
 - `storage/orchestra.log`: runtime log.
 
 Back up by copying `storage/` while no `orchestra` process is writing.
@@ -142,7 +159,7 @@ Back up by copying `storage/` while no `orchestra` process is writing.
 ## Tests
 
 ```bash
-uv run pytest                 # 82 offline tests, no network, no cost
+uv run pytest                 # 127 offline tests, no network, no cost
 uv run pytest -m live         # real DeepSeek and Claude calls (a few cents); needs keys
 ```
 

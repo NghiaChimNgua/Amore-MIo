@@ -145,3 +145,34 @@ The acceptance test (`PHASE2_ACCEPTANCE_REPORT.md`) found three defects. All thr
 - Live polls from Claude Desktop with `wait_s=45` returned after 45.70 s and 45.92 s, over the 45 s acceptance limit. `MAX_WAIT_S` is now 40, which leaves room for polling and transport. `delegate_task` uses the same cap.
 - `uv run pytest`: 82 passed. MCP protocol harness: 24/24; a capped wait returned after 40.07 s (simulated provider).
 - Claude Desktop must restart to load the change. Not yet verified live.
+
+## 2026-12-13 — Phase 3.1: local document intake and extraction
+
+Built on an uncommitted draft (`orchestra/documents.py`, migration 4, two MCP tools, dependencies, `PHASE3_PLAN.md`). Awaiting review.
+
+### Changed from the draft
+
+- Parsers moved to `orchestra/extraction.py` and run in a child process: 30 s limit, empty environment, stdout kept away from the MCP stream. An import fits the 45 s tool-call limit from the Phase 2 report.
+- The file is copied first, and the copy is hashed and parsed, so the stored original always matches its SHA-256.
+- Error messages are fixed text. Parser errors can quote the document, and tool errors reach Claude Desktop.
+- Migration 4 gained `metadata` and `warnings`, and units have integer ids that keep reading order. It was edited in place because no real database had reached v4.
+- XLSX: a formula is recognised by its cell type, not by a leading `=`; array formulas keep their text and range; a wrong declared sheet size no longer cuts off cells; a date openpyxl cannot convert is reported instead of stored as `#VALUE!`.
+- PPTX groups and speaker notes are read. Merged table cells appear once. Unread parts are reported as warnings.
+- Office archives: encrypted and old binary files are told apart, every part's checksum is verified, XML document type declarations are refused.
+- Dependencies: pypdf 6.21.4, python-docx 1.2.0, openpyxl 3.1.5, python-pptx 1.0.2, locked in `uv.lock`.
+
+### Checks (commands and results)
+
+Every test ran with `ORCHESTRA_ROOT` set outside the project, so none could open the production database. Its dump hash was the same before and after the work, at schema v3.
+
+- `uv run pytest -q -p no:cacheprovider tests/test_documents.py`: 45 passed.
+- `uv run pytest -q -p no:cacheprovider`: 127 passed, 2 deselected (live tests).
+- `uv lock --check`: lock file up to date.
+- Migration 3 to 4 on a copy of the production backup: schema v4, `quick_check` ok, all existing rows identical in 7 tables.
+- Real `orchestra mcp` server over stdio in an isolated root, provider address unreachable: 11 tools; a 200,000-cell workbook imported in 3.1 s; duplicate and path refusal correct; 0 provider calls.
+- 60 files named `.pdf` from macOS and Homebrew: 55 read (976 pages, slowest 3.5 s); the 5 refused files are gzip data, not PDFs.
+- Not run: live provider tests, and the acceptance and recovery harnesses. `run_phase2_mcp.py` now expects 11 tools; that edit is untested.
+
+### Note for deployment
+
+The next start of the MCP server or any `orchestra` command in this folder migrates the production database to v4. Back it up and finish the review first.

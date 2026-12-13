@@ -60,9 +60,9 @@ async def main() -> None:
     async with Client(params()) as c:
         tools = (await c.list_tools()).tools
         names = sorted(t.name for t in tools)
-        check("9 tools listed", names == sorted(["orchestra_status", "create_project", "list_projects", "list_plans",
+        check("11 tools listed", names == sorted(["orchestra_status", "create_project", "list_projects", "list_plans",
                                                   "submit_plan", "get_plan", "delegate_task", "cancel_plan",
-                                                  "get_task"]), names)
+                                                  "get_task", "import_document", "list_documents"]), names)
         check("every tool has a description and input schema",
               all(t.description and t.input_schema for t in tools))
         log.append({"tool_schemas": {t.name: t.input_schema for t in tools}})

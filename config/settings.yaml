@@ -20,5 +20,9 @@ cloud_workers: 3          # DeepSeek tasks running at once, across all orchestra
 task_max_attempts: 3      # network errors, rate limits and malformed output are retried up to this
 max_tasks_per_plan: 12
 
+# Document import (local only). Larger files are refused.
+document_max_file_mb: 50
+document_max_expanded_mb: 250   # total uncompressed size of one DOCX, XLSX or PPTX
+
 # `orchestra health` fails below this much free SSD space.
 min_free_disk_gb: 20
