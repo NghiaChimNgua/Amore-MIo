@@ -13,7 +13,10 @@ from __future__ import annotations
 import contextlib
 import datetime as dt
 import json
+import os
+import re
 import sys
+import time
 import warnings
 import zipfile
 from dataclasses import asdict, dataclass
@@ -36,18 +39,28 @@ MAX_UNITS = 200_000
 MAX_CHARS = 20_000_000
 MAX_EXCEL_ROWS = 1_048_576
 LOW_CONFIDENCE = 0.6  # Vision reports 0.3, 0.5 or 1.0
+MAX_WORD_COLUMNS = 63
+TABLES_UNTIL_S = 15  # after the start of a PDF import, so the import still ends within its 30 s
+SCAN_TABLES_S = 3    # for one scanned page; a usual one takes 0.01 s, but graph paper has thousands of cells
 SMALL_TEXT_PX = 14  # below this, Vision misread digits in our tests while reporting confidence 1.0
 
+_CHART_TAG = "{http://schemas.openxmlformats.org/drawingml/2006/chart}chart"
+_CHART_PART = re.compile(r"(word|xl|ppt)/charts/chart\d*\.xml")
+_RELATION = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+_SHEET = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+_DRAWING = "{http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing}"
 _OLE_MAGIC = bytes.fromhex("d0cf11e0a1b11ae1")  # container of encrypted and of pre-2007 Office files
 _DOCTYPES = [("<!DOCTYPE").encode(enc) for enc in ("utf-8", "utf-16-le", "utf-16-be")]
-# Parts whose content this slice does not read. Their presence is reported, not ignored.
+NEWER_CHARTS = "charts of newer types (such as waterfall, treemap or funnel)"
+# Parts whose content this module does not read. Their presence is reported, not ignored.
 _UNREAD_PARTS = {
     ".docx": {"word/header": "headers", "word/footer": "footers", "word/footnotes": "footnotes",
               "word/endnotes": "endnotes", "word/comments": "comments", "word/media/": "pictures",
-              "word/charts/": "charts", "word/diagrams/": "SmartArt"},
+              "word/charts/chartEx": NEWER_CHARTS, "word/diagrams/": "SmartArt"},
     ".xlsx": {"xl/comments": "comments", "xl/threadedComments/": "threaded comments", "xl/media/": "pictures",
-              "xl/charts/": "charts", "xl/chartsheets/": "chart sheets", "xl/drawings/drawing": "drawings"},
-    ".pptx": {"ppt/comments": "comments", "ppt/media/": "pictures", "ppt/diagrams/": "SmartArt"},
+              "xl/charts/chartEx": NEWER_CHARTS},
+    ".pptx": {"ppt/comments": "comments", "ppt/media/": "pictures", "ppt/charts/chartEx": NEWER_CHARTS,
+              "ppt/diagrams/": "SmartArt"},
 }
 
 
@@ -95,16 +108,60 @@ def _check_office(path: Path, suffix: str, max_expanded: int, doc: dict) -> None
         if "docProps/core.xml" in names:  # read directly: the libraries invent defaults when it is missing
             doc["metadata"]["properties"] = {
                 el.tag.rpartition("}")[2]: el.text for el in ElementTree.fromstring(archive.read("docProps/core.xml"))}
+    if charts := sum(bool(_CHART_PART.fullmatch(n)) for n in names):
+        doc["metadata"]["charts"] = charts
     for prefix, label in _UNREAD_PARTS[suffix].items():
         if any(n.startswith(prefix) for n in names):
             doc["warnings"].append(f"The file contains {label}, which were not extracted.")
 
 
-def _ocr_units(regions: list[tuple], source: str, doc: dict) -> Iterator[Unit]:
-    from orchestra import ocr
+def _structure(locator: str, merged: list[str], **more) -> Iterator[Unit]:
+    """Which cells of a table are merged, so that a null cell can be understood."""
+    content = ({"merged_cells": merged} if merged else {}) | more
+    if content:
+        yield Unit("table_structure", f"{locator}/structure", _dumps(content), "derived")
+
+
+def _chart(locator: str, blob: bytes, method: str, **more) -> Iterator[Unit]:
+    from orchestra import charts
+    try:
+        content, notes = charts.read(blob)
+    except Exception as e:  # one broken chart must not stop the import of the rest
+        content, notes = {}, (f"This chart could not be read ({type(e).__name__}).",)
+    yield Unit("chart_metadata", locator, _dumps(content | more), method, notes)
+
+
+def _layout_table(locator: str, table, method: str, notes: tuple = (), confidence: float | None = None) -> Iterator[Unit]:
+    """A table rebuilt from the layout of a page or scan."""
+    notes = (f"Rows and columns were worked out from {table.basis}; check them against the original.", *notes)
+    if table.rotated:
+        notes += ("Contains rotated text, whose letters may be out of order.",)
+    if table.beside:
+        notes += ("Print next to this table was not read; a column may be missing.",)
+    yield Unit("table", locator, _dumps(table.rows), method, notes, confidence)
+    yield from _structure(locator, table.merged, bounding_box=[
+        round(v, 5) for v in (table.box[0], 1 - table.box[3], table.box[2] - table.box[0], table.box[3] - table.box[1])])
+
+
+def _table_warnings(doc: dict, unclear: list[str]) -> None:
+    rebuilt = [u["locator"] for u in doc["units"] if u["unit_type"] == "table"]
+    if rebuilt:
+        doc["warnings"].append(f"{len(rebuilt)} tables were rebuilt from the page layout; check their rows and columns"
+                               f" against the original: {_some(rebuilt)}.")
+    if unclear:
+        doc["warnings"].append(f"Text that looks like a table, but without clear columns, was left as plain text on:"
+                               f" {_some(unclear)}.")
+
+
+def _some(names: list[str]) -> str:
+    return ", ".join(names[:20]) + (f" and {len(names) - 20} more" if len(names) > 20 else "")
+
+
+def _ocr_units(scan, source: str, doc: dict, unclear: list[str]) -> Iterator[Unit]:
+    from orchestra import ocr, tables
     record = doc["metadata"].setdefault("ocr", ocr.engine() | {"sources": [], "regions": 0, "uncertain_regions": 0})
     record["sources"].append(source)
-    for n, (text, confidence, box, height) in enumerate(regions, 1):
+    for n, (text, confidence, box, height) in enumerate(scan.regions, 1):
         notes = []
         if not text:
             notes.append("Text was detected but could not be read.")
@@ -116,6 +173,19 @@ def _ocr_units(regions: list[tuple], source: str, doc: dict) -> Iterator[Unit]:
         record["uncertain_regions"] += bool(notes)
         yield Unit("ocr_region", f"{source}/region:{n}", _dumps({"text": text, "bounding_box": box}), ocr.METHOD,
                    tuple(notes), confidence)
+    try:
+        with tables.time_limit(SCAN_TABLES_S):
+            page = tables.read_scan(scan)
+    except (Exception, tables.OutOfTime):  # the text is already there; only its tables are lost
+        page = tables.Page([], 1)
+    unclear += [source] * bool(page.unclear)
+    for n, table in enumerate(page.tables, 1):
+        notes = ("The text is from OCR.",)
+        if all(any(re.search(rf"\d{sign}\d{{3}}(?!\d)", cell or "") for row in table.rows for cell in row) for sign in (",", r"\.")):
+            notes += ("Some numbers have a comma before three digits and others a period. OCR confuses the two in small text,"
+                      " which changes a number by a factor of 1,000.",)
+        yield from _layout_table(f"{source}/table:{n}", table, ocr.METHOD, notes,
+                                 min(scan.regions[i][1] for i in table.parts))
 
 
 def _ocr_warnings(doc: dict) -> None:
@@ -145,28 +215,66 @@ def _pdf(path: Path, doc: dict, limit: int) -> Iterator[Unit]:
         raise DocumentError("The PDF is encrypted. Import an unlocked copy.")
     doc["metadata"] = {"page_count": len(reader.pages),
                        "properties": {k.lstrip("/"): str(v) for k, v in (reader.metadata or {}).items()}}
-    unread = pictures = 0
-    scan = None
+    started = time.monotonic()
+    unread = pictures = late = 0
+    pages, digital, unclear = None, [], []
     for number, page in enumerate(reader.pages, 1):
         text = page.extract_text() or ""
         if text.strip():
             pictures += _picture_px(page) > 0
+            digital.append(number)
             yield Unit("page_text", f"page:{number}", text, "pypdf")
             continue
         from orchestra import ocr  # loads Apple frameworks, so only when a page needs it
-        scan = scan or ocr.open_pdf(path)
-        regions = ocr.read_page(scan, number, limit, _picture_px(page))
-        unread += not regions
+        pages = pages or ocr.open_pdf(path)
+        in_time = time.monotonic() - started < TABLES_UNTIL_S
+        scan = ocr.read_page(pages, number, limit, _picture_px(page), find_tables=in_time)
+        unread += not scan.regions
+        late += bool(scan.regions) and not in_time
         yield Unit("page_text", f"page:{number}", text, "pypdf", (
-            "No digital text; see the OCR regions of this page." if regions
+            "No digital text; see the OCR regions of this page." if scan.regions
             else "No digital text, and OCR found no readable text (blank or unreadable page).",))
-        yield from _ocr_units(regions, f"page:{number}", doc)
+        yield from _ocr_units(scan, f"page:{number}", doc, unclear)
+    if digital:
+        yield from _pdf_tables(path, doc, digital, started + TABLES_UNTIL_S - time.monotonic(), unclear)
     if unread:
         doc["warnings"].append(f"No readable text on {unread} of {number} pages (blank or unreadable).")
     if pictures:
         doc["warnings"].append(f"{pictures} of {number} pages contain digital text and pictures; text inside those pictures"
                                " was not read.")
+    if late:
+        doc["warnings"].append(f"Tables were not looked for on {late} scanned pages, because the file is too long.")
+    _table_warnings(doc, unclear)
     _ocr_warnings(doc)
+
+
+def _pdf_tables(path: Path, doc: dict, digital: list[int], seconds: float, unclear: list[str]) -> Iterator[Unit]:
+    """Look for tables last, and only as long as time allows: the text of every page is already there."""
+    from orchestra import tables
+    texts = {u["locator"]: u for u in doc["units"] if u["unit_type"] == "page_text"}
+    try:
+        # Pages with the most digits first, in case the time is not enough for all.
+        order = sorted(digital, key=lambda n: -sum(ch.isdigit() for ch in texts[f"page:{n}"]["content"]))
+        pages, failed = tables.read_pdf(path, order, seconds)
+    except Exception:  # pdfplumber refuses some files that pypdf reads
+        pages, failed = {}, len(digital)
+    drawings = []
+    for number, page in sorted(pages.items()):
+        for n, table in enumerate(page.tables, 1):
+            yield from _layout_table(f"page:{number}/table:{n}", table, "pdfplumber")
+        if page.unclear:
+            unclear.append(f"page:{number}")
+        if page.drawings:
+            drawings.append(f"page:{number}")
+            texts[f"page:{number}"]["warnings"] += ("The page has a drawing, for example a chart or diagram. Only its text"
+                                                    " was read, not its values.",)
+    doc["units"].sort(key=lambda u: int(u["locator"].partition("/")[0].removeprefix("page:")))  # back to page order
+    if drawings:
+        doc["warnings"].append(f"Drawings, for example charts or diagrams, were not read except for their text on:"
+                               f" {_some(drawings)}.")
+    if missed := len(digital) - len(pages):
+        doc["warnings"].append(f"Tables were not looked for on {missed} of {len(digital)} pages with digital text"
+                               + (f" ({failed} could not be analysed)." if failed else ", because the file is too long."))
 
 
 def _image(path: Path, doc: dict, limit: int) -> Iterator[Unit]:
@@ -185,8 +293,10 @@ def _image(path: Path, doc: dict, limit: int) -> Iterator[Unit]:
         image.load()  # refuses damaged files; Apple's decoder would return a partly grey picture
         orientation = image.getexif().get(0x0112, 1)
     doc["metadata"]["image"] = {"width": width, "height": height, "exif_orientation": orientation}
-    regions = ocr.read_image(path, width, height, orientation if orientation in range(1, 9) else 1)
-    yield from _ocr_units(regions, "image:1", doc)
+    scan = ocr.read_image(path, width, height, orientation if orientation in range(1, 9) else 1)
+    unclear: list[str] = []
+    yield from _ocr_units(scan, "image:1", doc, unclear)
+    _table_warnings(doc, unclear)
     _ocr_warnings(doc)
 
 
@@ -200,23 +310,37 @@ def _docx(path: Path, doc: dict, limit: int) -> Iterator[Unit]:
                                " changes and may be missing.")
     paragraphs = tables = 0
     for block in document.iter_inner_content():  # reading order; each kind keeps its own number
-        if not isinstance(block, Table):
+        if isinstance(block, Table):
+            tables += 1
+            locator = f"table:{tables}"
+            yield from _docx_table(block, locator)
+        else:
             paragraphs += 1  # blank paragraphs count, so the number matches the document
+            locator = f"paragraph:{paragraphs}"
             if block.text.strip():
-                yield Unit("text", f"paragraph:{paragraphs}", block.text, "python-docx")
-            continue
-        tables += 1
-        seen, rows, nested = set(), [], False
-        for row in block.rows:
+                yield Unit("text", locator, block.text, "python-docx")
+        links = dict.fromkeys(e.get(_RELATION + "id") for e in block._element.iter(_CHART_TAG))
+        for n, link in enumerate(links, 1):
+            part = document.part.related_parts.get(link)
+            yield from _chart(f"{locator}/chart:{n}", part.blob if part else b"", "chart xml")
+
+
+def _docx_table(table, locator: str) -> Iterator[Unit]:
+    rows, spans, nested = [], {}, []
+    for r, row in enumerate(table.rows, 1):
+        cells = [None] * min(row.grid_cols_before, MAX_WORD_COLUMNS)  # a row may start after the first column
+        for cell in row.cells:
             # A merged cell is returned once per grid position: keep the first, null for the rest.
-            cells = []
-            for cell in row.cells:
-                cells.append(None if cell._tc in seen else cell.text)
-                seen.add(cell._tc)
-                nested = nested or bool(cell.tables)
-            rows.append(cells)
-        yield Unit("table", f"table:{tables}", _dumps(rows), "python-docx",
-                   ("A table nested in a cell was not extracted.",) if nested else ())
+            here, merged = f"R{r}C{len(cells) + 1}", cell._tc in spans
+            spans[cell._tc] = (spans[cell._tc][0] if merged else here, here)
+            cells.append(None if merged else cell.text)
+            if not merged:
+                nested += [(f"{locator}/cell:{here}/table:{n}", inner) for n, inner in enumerate(cell.tables, 1)]
+        rows.append(cells)
+    yield Unit("table", locator, _dumps(rows), "python-docx")
+    yield from _structure(locator, [f"{first}:{last}" for first, last in spans.values() if first != last])
+    for inner_locator, inner in nested:
+        yield from _docx_table(inner, inner_locator)
 
 
 def _plain(value):
@@ -225,18 +349,94 @@ def _plain(value):
     return str(value) if isinstance(value, dt.timedelta) else value
 
 
+class _Layout:
+    """What openpyxl leaves out in its fast read-only mode: merged cells, named tables and charts.
+
+    Read from the archive parts directly. A problem here is reported and never stops the import of the cells.
+    """
+
+    def __init__(self, path: Path, doc: dict):
+        self.archive, self.doc = zipfile.ZipFile(path), doc
+
+    def _related(self, part: str, kind: str) -> list:
+        from openpyxl.packaging.relationship import get_dependents, get_rels_path
+        name = get_rels_path(part)
+        if name not in self.archive.namelist():
+            return []
+        return [r for r in get_dependents(self.archive, name) if r.Type.endswith("/" + kind)]
+
+    def _failed(self, what: str, error: Exception) -> None:
+        self.doc["warnings"].append(f"{what} could not be read ({type(error).__name__}).")
+
+    def structure(self, ws) -> Iterator[Unit]:
+        try:
+            merged, named = [], []
+            with self.archive.open(ws._worksheet_path) as f:
+                for _, element in ElementTree.iterparse(f):
+                    if element.tag == _SHEET + "mergeCell":
+                        merged.append(element.get("ref"))
+                    elif element.tag == _SHEET + "row":
+                        element.clear()
+            for rel in self._related(ws._worksheet_path, "table"):
+                table = ElementTree.fromstring(self.archive.read(rel.target))
+                named.append({"name": table.get("displayName"), "range": table.get("ref"),
+                              "header_rows": int(table.get("headerRowCount", 1)),
+                              "total_rows": int(table.get("totalsRowCount", 0)),
+                              "columns": [c.get("name") for c in table.iter(_SHEET + "tableColumn")]})
+        except Exception as e:
+            self._failed("Merged cells and named tables of a sheet", e)
+            return
+        if content := ({"merged_cells": merged} if merged else {}) | ({"tables": named} if named else {}):
+            yield Unit("table_structure", f"sheet:{ws.title}!structure", _dumps(content), "sheet xml")
+
+    def chart_sheets(self, taken: set[str]) -> list[tuple[str, str]]:
+        try:
+            parts = {r.id: r.target for r in self._related("xl/workbook.xml", "chartsheet")}
+            sheets = ElementTree.fromstring(self.archive.read("xl/workbook.xml")).iter(_SHEET + "sheet") if parts else ()
+            found = {s.get("name"): parts[s.get(_RELATION + "id")] for s in sheets if s.get(_RELATION + "id") in parts}
+            return [(name, part) for name, part in found.items() if name not in taken]
+        except Exception as e:
+            self._failed("Chart sheets", e)
+            return []
+
+    def charts(self, sheet: str, part: str) -> Iterator[Unit]:
+        found = []
+        try:
+            for drawing in self._related(part, "drawing"):
+                root = ElementTree.fromstring(self.archive.read(drawing.target))
+                if any(True for tag in ("sp", "cxnSp") for _ in root.iter(_DRAWING + tag)):
+                    self.doc["warnings"].append("A sheet contains text boxes or shapes, which were not extracted.")
+                targets = {r.id: r.target for r in self._related(drawing.target, "chart")}
+                for anchor in root:
+                    corner = anchor.find(_DRAWING + "from")
+                    place = {"anchor": _cell_name(corner)} if corner is not None else {}
+                    found += [(self.archive.read(targets[c.get(_RELATION + "id")]), place)
+                              for c in anchor.iter(_CHART_TAG) if c.get(_RELATION + "id") in targets]
+        except Exception as e:
+            self._failed("Charts of a sheet", e)
+        for n, (blob, place) in enumerate(found, 1):
+            yield from _chart(f"sheet:{sheet}!chart:{n}", blob, "chart xml", **place)
+
+
+def _cell_name(corner) -> str:
+    from openpyxl.utils import get_column_letter
+    return f"{get_column_letter(int(corner.findtext(_DRAWING + 'col')) + 1)}{int(corner.findtext(_DRAWING + 'row')) + 1}"
+
+
 def _xlsx(path: Path, doc: dict, limit: int) -> Iterator[Unit]:
     from openpyxl import load_workbook
     # openpyxl returns either formulas or the values Excel stored, so the file is read twice in step.
     formulas = load_workbook(path, read_only=True, keep_links=False)
     stored = load_workbook(path, read_only=True, keep_links=False, data_only=True)
     sheets = [{"name": ws.title, "state": ws.sheet_state} for ws in formulas.worksheets]
+    layout = _Layout(path, doc)
     if len({s["name"] for s in sheets}) != len(sheets):
         raise DocumentError("The workbook is malformed: two worksheets have the same name.")
     doc["metadata"]["sheets"] = sheets
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         for ws, stored_ws in zip(formulas.worksheets, stored.worksheets, strict=True):
+            yield from layout.structure(ws)
             for sheet in (ws, stored_ws):
                 sheet.reset_dimensions()  # a wrong declared size would silently cut off cells
             for n, rows in enumerate(zip(ws.iter_rows(), stored_ws.iter_rows(), strict=True), 1):
@@ -265,6 +465,9 @@ def _xlsx(path: Path, doc: dict, limit: int) -> Iterator[Unit]:
                     if cell.number_format != "General":
                         payload["number_format"] = cell.number_format
                     yield Unit("cell", f"sheet:{ws.title}!{cell.coordinate}", _dumps(payload), "openpyxl", tuple(notes))
+            yield from layout.charts(ws.title, ws._worksheet_path)
+        for name, part in layout.chart_sheets({s["name"] for s in sheets}):
+            yield from layout.charts(name, part)
 
 
 def _shapes(shapes, prefix: str) -> Iterator[tuple[str, object]]:
@@ -275,15 +478,6 @@ def _shapes(shapes, prefix: str) -> Iterator[tuple[str, object]]:
             yield from _shapes(shape.shapes, locator)
         else:
             yield locator, shape
-
-
-def _chart(chart) -> dict:
-    try:
-        kind = chart.chart_type.name
-    except (NotImplementedError, IndexError):  # a chart type python-pptx does not know
-        kind = None
-    titled = chart.has_title and chart.chart_title.has_text_frame
-    return {"chart_type": kind, "title": chart.chart_title.text_frame.text if titled else None}
 
 
 def _pptx(path: Path, doc: dict, limit: int) -> Iterator[Unit]:
@@ -297,9 +491,12 @@ def _pptx(path: Path, doc: dict, limit: int) -> Iterator[Unit]:
             if shape.has_table:
                 rows = [[None if cell.is_spanned else cell.text for cell in row.cells] for row in shape.table.rows]
                 yield Unit("table", locator, _dumps(rows), "python-pptx")
+                yield from _structure(locator, [
+                    f"R{r}C{c}:R{r + cell.span_height - 1}C{c + cell.span_width - 1}"
+                    for r, row in enumerate(shape.table.rows, 1) for c, cell in enumerate(row.cells, 1)
+                    if cell.is_merge_origin])
             if shape.has_chart:
-                yield Unit("chart_metadata", locator, _dumps(_chart(shape.chart)), "python-pptx",
-                           ("Chart values were not extracted.",))
+                yield from _chart(locator, shape.chart.part.blob, "chart xml")
         if slide.has_notes_slide:
             notes = slide.notes_slide.notes_text_frame
             if notes is not None and notes.text.strip():
@@ -330,8 +527,12 @@ def extract(path: Path, suffix: str, max_expanded: int) -> dict:
     except Exception as e:
         raise DocumentError(f"The {suffix} file is malformed or uses a feature the parser does not support"
                             f" ({type(e).__name__}).") from e
+    if unread := doc["metadata"].get("charts", 0) - sum(u["unit_type"] == "chart_metadata" for u in doc["units"]):
+        if unread > 0:
+            doc["warnings"].append(f"{unread} charts were not extracted, for example charts in a header or text box.")
     if not doc["units"]:
         doc["warnings"].append("No extractable text was found.")
+    doc["warnings"] = list(dict.fromkeys(doc["warnings"]))  # the same one can come from several sheets
     return doc
 
 
@@ -343,3 +544,5 @@ if __name__ == "__main__":
         except DocumentError as error:
             output = {"error": str(error)}
     json.dump(output, sys.stdout)
+    sys.stdout.flush()
+    os._exit(0)  # macOS may still be releasing OCR objects on its own threads, which crashes a normal shutdown at random

@@ -149,8 +149,8 @@ def test_transparent_png_is_read_on_white(load):
 
 def test_uncertain_and_unreadable_regions_are_marked(tmp_path, monkeypatch):
     box = [0.1, 0.1, 0.5, 0.1]
-    monkeypatch.setattr(ocr, "read_image", lambda *a: [
-        ("clear", 1.0, box, 40), ("doubtful", 0.5, box, 40), ("tiny", 1.0, box, 9), (None, 0.0, box, 40)])
+    monkeypatch.setattr(ocr, "read_image", lambda *a: ocr.Scan([
+        ("clear", 1.0, box, 40), ("doubtful", 0.5, box, 40), ("tiny", 1.0, box, 9), (None, 0.0, box, 40)]))
     (tmp_path / "a.png").write_bytes(encode(picture("x")))
     doc = extraction.extract(tmp_path / "a.png", ".png", 2**28)
     notes = [u["warnings"] for u in doc["units"]]
@@ -247,5 +247,16 @@ def test_ocr_works_with_every_network_operation_denied(tmp_path):
 
 def test_server_process_does_not_load_ocr_or_parsers():
     code = ("import sys, orchestra.integrations.claude_desktop_mcp;"
-            "print([m for m in ('Vision', 'Quartz', 'PIL', 'pypdf', 'docx') if m in sys.modules])")
+            "print([m for m in ('Vision', 'Quartz', 'PIL', 'pypdf', 'pdfplumber', 'docx') if m in sys.modules])")
     assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True).stdout.strip() == "[]"
+
+
+def test_the_child_skips_the_normal_shutdown(tmp_path):
+    """Vision's objects are released on other threads; about 1 in 100 normal shutdowns crashed and lost the result."""
+    path = tmp_path / "blank.png"
+    path.write_bytes(encode(Image.new("RGB", (200, 200), "white")))
+    script = ("import atexit, runpy, sys; atexit.register(print, 'SHUTDOWN'); "
+              f"sys.argv = ['x', {str(path)!r}, '.png', '1000000']; "
+              "runpy.run_module('orchestra.extraction', run_name='__main__')")
+    done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+    assert done.returncode == 0 and json.loads(done.stdout)["units"] == []

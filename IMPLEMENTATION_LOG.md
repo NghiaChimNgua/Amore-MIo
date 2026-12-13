@@ -316,3 +316,46 @@ Checks (synthetic data, mock providers, `ORCHESTRA_ROOT` outside the project):
 ### Note for deployment
 
 The next start of the MCP server or any `orchestra` command in this folder migrates the production database from v4 to v6. Back it up first. **Until Claude Desktop restarts, its running servers use the old code and enforce no cap.**
+
+## 2026-12-13 — Phase 3.3: tables and charts (local)
+
+Not yet reviewed. No schema change, and no change to `gate.py`, `budget.py`, the settings or the MCP server. The owner asked for local extraction only, so sending a picture to a cloud vision model is not built.
+
+### Built
+
+- `orchestra/charts.py`: values, names, axes and categories of charts in DOCX, XLSX and PPTX, from the copy that Office stores in the chart.
+- `orchestra/tables.py`: tables on digital PDF pages and in OCR results, from ruled lines, text positions, or both.
+- `orchestra/extraction.py`: merged cells, nested Word tables, named Excel tables, chart sheets, the new warnings, and the time limit for the table search. Existing units keep their locators and form. New ones are `table` and `table_structure`; chart units now hold the values.
+- `orchestra/ocr.py`: returns word positions and the grids of ruled tables along with the regions, and erases the lines of tables before OCR. Photos are drawn upright before OCR.
+- Dependency: `pdfplumber` 0.11.11 (MIT), with `pdfminer.six`, `pypdfium2` and `charset-normalizer`. The OSV database listed no vulnerability for these versions.
+
+### Fixed
+
+- **OCR imports failed at random.** Objects of Apple Vision are released on a macOS thread. When that happened while Python was shutting down, macOS killed the child after it had done its work, and the import was refused with "The parser stopped unexpectedly". The bug came with 3.2. On the public files below, 9 to 19 of 412 runs of the old code failed this way. The child now writes its result and exits at once: 0 of 1,000 runs of five affected files failed, against 4 of 300 before.
+
+### Decisions
+
+- pdfplumber instead of PyMuPDF (AGPL licence) and Camelot (needs OpenCV, and does not read scans).
+- One method for text positions serves both PDFs and OCR, so a scan needs no second dependency.
+- Real files showed errors that generated ones did not, all fixed: boxes behind lines of text counted as a grid (91 false tables in one licence text); a grid without lines between some columns put five values into one cell; edges in dark screenshots were erased as lines, which damaged the text around them in 19 of 338 pictures; and a grid of icons without any text made the import fail. Now only lines that form a table are erased, and an error in the table search never stops an import.
+- An instruction to cite locations was tried in `gate.py` and removed. The worker already has to return a location for each claim, and a changed request text would have made every preview of the running server out of date until Claude Desktop restarts.
+
+### Checks (commands and results)
+
+All work was done in a separate clone with `ORCHESTRA_ROOT` outside the project, with generated files and public sample files. Production data was not opened.
+
+- `uv run pytest -q -p no:cacheprovider tests/test_charts.py tests/test_tables.py tests/test_ocr.py tests/test_documents.py`: 144 passed.
+- `uv run pytest -q -p no:cacheprovider`: 393 passed, 2 deselected (live tests). 70 tests are new.
+- The same suite in a sandbox that denies the network and the production `storage/`: 391 passed. The other 2 start a sandbox of their own, which macOS does not allow inside another one.
+- `uv lock --check` and `git diff --check`: exit 0.
+- In a separate copy, 45 protections were disabled one at a time. The first rounds found 11 without a test. Tests were added, and a test now fails for each one. The cap on chart points was checked on its own: without it, the test with a chart that claims four billion points did not end and was stopped by hand.
+- 412 public PDFs from macOS and Homebrew (1,770 pages), old code against new: no file newly refused, the text of every page and all OCR regions unchanged, 90 tables in 19 files, 72 of them in one manual. Only the first rows of four tables were checked by eye: they were right, apart from a centred heading placed in one column, and one of the four was a table of contents.
+- 400 public pictures from the same places: no picture newly refused; the text differs in 4 of the 338 that were read, and one of the 4 holds a table.
+- Extreme pictures (graph paper, a 24 by 60 cell sheet, hatching, bricks, noise, black): at most 2.3 s. The old code read nothing on the sheet; the new one finds all its rows and columns and all digits, but in 178 of 1,440 numbers a period instead of the comma. Such a table now carries a warning.
+- Accuracy on generated tables: see `PHASE3_PLAN.md`, section 3.3.
+- Time, old against new: 40 dense scanned pages 20.6 s and 21.1 s; 40 scanned pages with one table each 6.9 s and 8.3 s; 600 digital text pages 1.9 s and 15.4 s, of which 187 were searched. When the Mac was busy, the first one took 34 s and 35 s, so it was refused with both versions. A workbook with 190,000 cells: 4.5 s and 4.0 s.
+- Not run: live provider tests, live recovery tests, and the scripts in `tests/acceptance/`, because the server and the worker did not change. Real scans and real business documents were not measured.
+
+### Note for deployment
+
+`uv sync` was run in this folder before the code was changed, because a scan with a ruled table needs the new package. Do the same in any other copy. The running MCP server starts `extraction.py` from this folder for each import, so the change takes effect at the next import without a restart of Claude Desktop. Documents imported earlier do not change.

@@ -7,7 +7,7 @@
 | 3.1 Local intake and digital text extraction | Built, committed (`4505496`) and in use: production is at schema v4 |
 | 3.0 Data and cost gates | Built, reviewed and committed (`11fbe04`). Tested with synthetic files and mock providers only. The owner set the document limits and the daily provider caps on 2026-12-13. They take effect at the next server start |
 | 3.2 Scanned documents and images (OCR) | Built, reviewed and committed (`39555e9`). One live smoke import worked; 33 of its 196 regions need a check against the original |
-| 3.3 Complex tables, charts and analysis handoff | Not started |
+| 3.3 Complex tables, charts and analysis handoff | Local part built, tested with generated and public sample files; not yet reviewed. Sending a picture to a cloud vision model is not built: the owner asked for local extraction only |
 
 ## Goal
 
@@ -134,11 +134,11 @@ Done:
 
 Known limits (reported as document warnings where the parser can detect them):
 
-- [ ] Not extracted from DOCX: headers, footers, notes, comments, text boxes, content controls, tracked insertions, equations, nested tables.
-- [ ] Not extracted from XLSX: comments, charts, drawings, pictures.
-- [ ] Not extracted from PPTX: chart values, SmartArt, pictures, comments. Charts give type and title only.
-- [ ] PDF tables come out as page text without cell structure. PDFs that break the file format are refused, not repaired.
-- [ ] A document already imported is not extracted again when the parsers improve. A scanned PDF imported before 3.2 keeps its empty pages.
+- [ ] Not extracted from DOCX: headers, footers, notes, comments, text boxes, content controls, tracked insertions, equations. Nested tables and charts: since 3.3.
+- [ ] Not extracted from XLSX: comments, text boxes, shapes, pictures. Charts: since 3.3.
+- [ ] Not extracted from PPTX: SmartArt, pictures, comments. Chart values: since 3.3.
+- [ ] PDFs that break the file format are refused, not repaired. Tables in PDFs: since 3.3.
+- [ ] A document already imported is not extracted again when the parsers improve. A scanned PDF imported before 3.2 keeps its empty pages, and a document imported before 3.3 has no chart values or rebuilt tables.
 - [ ] Extraction quality has not been measured on real business documents.
 - [ ] Extracted text sits unencrypted in `storage/orchestra.db`, which other accounts on this Mac can read (Phase 2 risk S6).
 - [ ] Killing the server during an import can leave a hidden temporary copy in `originals/`, without a database record.
@@ -170,7 +170,7 @@ Known limits:
 - [ ] Pictures inside DOCX, XLSX and PPTX files are not read (reported as warnings).
 - [ ] **High confidence does not mean correct.** On 120 synthetic lines per size, Vision got every digit right from 11 px text upwards, but 5% of lines at 33 px and 24% at 12 px had another error, mostly extra spaces inside long numbers and missing accents, nearly all reported at confidence 1.0.
 - [ ] The 30 s limit allows about 60 dense scanned pages. Longer scans are refused with advice to split them; 3.1 imported them with empty pages.
-- [ ] Regions are in the order Vision returns them. Columns, tables and reading order are not reconstructed.
+- [ ] Regions are in the order Vision returns them. Reading order is not reconstructed. Tables: since 3.3.
 - [ ] Handwriting, stamps and real scans have not been measured. Only the first picture of a multi-picture file is read.
 
 Original scope:
@@ -179,7 +179,47 @@ Original scope:
 - Retain page/region coordinates, recognized text, confidence and warnings.
 - Flag uncertain results for review; never silently fill missing values.
 
-### 3.3 — Complex tables, charts and analysis handoff
+### 3.3 — Complex tables, charts and analysis handoff (local part built)
+
+Done:
+
+- [x] **Charts in DOCX, XLSX and PPTX** (`orchestra/charts.py`): type, title, axes, series names, values, categories and the cells they refer to. The values are the copy that Office stores in the chart. A gap stays `null`, dates become ISO dates, and a chart without stored values says so. Locators: `slide:2/shape:4`, `sheet:Q1!chart:1`, `paragraph:7/chart:1`.
+- [x] **Merged cells** in DOCX, XLSX and PPTX tables, nested DOCX tables (`table:1/cell:R2C3/table:1`) and named Excel tables with their header and total rows. They are stored next to the table as `table_structure`, for example `table:1/structure` or `sheet:Q1!structure`. The content of the existing table units keeps its form.
+- [x] **Tables on digital PDF pages** (`orchestra/tables.py`): from ruled lines, from text positions where there are no lines, and from both where a grid has no line between some columns. Locator `page:3/table:1`. The page text is stored unchanged as before.
+- [x] **Tables in scans and images**: the same two methods on the OCR result. The lines of a table are erased before OCR, because Vision skipped 5% of the cells of ruled tables with them and 0.3% without. Pages and pictures without such a table reach OCR as before.
+- [x] **Doubtful layouts are reported, not guessed.** A rebuilt table always carries the warning to check it, and how it was built. Something printed in a cell that OCR did not read becomes `[unreadable]`, not an empty cell. A layout without clear columns, or a grid that cuts through words, stays plain text and is reported by page. So is a page with a drawing, and a table next to unread print.
+- [x] **The search for tables does not cost the text.** It stops 15 s after the start of a PDF, to leave room within the 30 s limit of 3.1, and takes at most 5 s for one scanned page. If it fails, the text of the page is stored without tables. Digital pages with the most digits come first. Warnings name the pages that were unclear and count those left out. The one case without a warning is a scan with a grid too dense to analyse, such as graph paper.
+- [x] Analysis handoff: tables and charts go through the same gate as all other text, and can be selected alone (`page:3/table:1`, `sheet:Q1`). Each line sent carries its location, the request names the document's SHA-256, and the worker must return a location for each claim. `gate.py` and `budget.py` did not change.
+- [x] No schema change. No network use: extraction has the same isolated child process as before, and a test denies it all network access.
+- [x] Fixed on the way: about 1 to 5% of OCR imports failed at random in our runs with "The parser stopped unexpectedly", because macOS released OCR objects while Python was shutting down. The child now exits as soon as it has written its result.
+
+Measured on generated cost tables with 5 to 13 rows, 3 to 6 columns and 8 to 11 pt text. The scans are clean 200 dpi pictures, not real scans:
+
+| 60 tables each | Found | Rows, columns and all cells exact | Cells right |
+|---|---|---|---|
+| PDF: full grid, few lines, no lines | 60, 60, 60 | 60, 60, 60 | 2,422 of 2,422 each |
+| Scan, full grid | 60 | 53 | 2,380 of 2,422 |
+| Scan, few lines | 57 (3 reported as unclear) | 46 | 2,233 of 2,248 |
+| Scan, no lines | 58 (2 reported as unclear) | 53 | 2,306 of 2,314 |
+
+On another 450 scanned tables, 10 of about 12,000 value cells were wrong without any sign. All were misread by OCR, such as `286%` for `28.6%`. 56 unread values were marked. On 144 pages of prose, lists, references and letters there was no false table.
+
+Known limits:
+
+- [ ] **Values that exist only as a picture are not read**: charts and diagrams in PDFs, scans and images. Their page is reported when the PDF draws them with shapes; a chart inside a scan or photo is not recognised as one. This is the part that a cloud vision model could do.
+- [ ] **A rebuilt table can be wrong.** Real scans have not been measured, and OCR errors stay as they are. A heading centred over several columns without lines can end up in one of them. Text columns without lines are found only from three short columns; a two-column text list stays plain text unless its second column holds numbers.
+- [ ] **OCR confuses commas and periods in small text**: on a generated sheet with 22 px type all digits of 1,440 numbers were right, but 178 had a period instead of a comma (`17.612` for `17,612`). A scanned table that mixes both styles carries a warning; if all of them are misread, nothing shows it.
+- [ ] A table that continues on the next page is stored as one table per page. A table of contents can be stored as a table.
+- [ ] Not read in Office files: newer chart types (waterfall, treemap, funnel and others, reported), charts in headers and text boxes (reported), and pivot table definitions.
+- [ ] Sideways text on a page is left out of tables without lines, and marked in tables with lines.
+- [ ] Long files: in 15 s the search covers about 110 to 190 dense digital pages, or 17 to 70 scanned pages. Scans take 2 to 20% longer than before during that time, so a scan that needed almost 30 s before can now be refused. Split it.
+- [ ] Sending a whole page sends its text and its tables. Select the table alone to avoid the repetition.
+
+Remaining:
+
+- [ ] A user-approved, budget-capped request that sends a selected region as a picture to a cloud vision model. It needs the owner's decision, because the current gate covers text only.
+
+Original scope:
 
 - Detect content that local extraction cannot reliably interpret and describe the limitation.
 - Only after §3.0 is implemented, allow a user-approved, budget-capped request for selected regions to a cloud vision/model provider.

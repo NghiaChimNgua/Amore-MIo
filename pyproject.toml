@@ -17,6 +17,7 @@ dependencies = [
     "pyobjc-framework-vision>=13,<14",
     "pyobjc-framework-quartz>=13,<14",
     "pillow>=13,<14",
+    "pdfplumber>=0.11,<0.12",
 ]
 
 [project.scripts]

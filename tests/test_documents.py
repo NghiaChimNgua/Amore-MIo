@@ -137,7 +137,7 @@ def test_docx_paragraphs_tables_merges_and_unread_parts(load):
     d.sections[0].header.paragraphs[0].text = "Confidential"
     d.core_properties.title = "My title"
     doc = load("a.docx", saved(d.save))
-    assert [u["locator"] for u in doc["units"]] == ["paragraph:1", "table:1", "paragraph:3"]
+    assert [u["locator"] for u in doc["units"]] == ["paragraph:1", "table:1", "table:1/structure", "paragraph:3"]
     assert json.loads(units(doc)["table:1"]["content"]) == [["Total", None], ["a", "42"]]
     assert doc["metadata"]["properties"]["title"] == "My title"
     assert "The file contains headers, which were not extracted." in doc["warnings"]
@@ -242,11 +242,12 @@ def test_pptx_shapes_groups_tables_charts_notes(load):
     chart.chart_title.text_frame.text = "Share"
     slide.notes_slide.notes_text_frame.text = "Say this"
     got = units(load("s.pptx", saved(prs.save)))
-    assert list(got) == ["slide:2/shape:1", "slide:2/shape:2/shape:1", "slide:2/shape:3", "slide:2/shape:4",
-                         "slide:2/notes"]
+    assert list(got) == ["slide:2/shape:1", "slide:2/shape:2/shape:1", "slide:2/shape:3", "slide:2/shape:3/structure",
+                         "slide:2/shape:4", "slide:2/notes"]
     assert got["slide:2/shape:2/shape:1"]["content"] == "Grouped"
     assert json.loads(got["slide:2/shape:3"]["content"]) == [["wide", None]]
-    assert json.loads(got["slide:2/shape:4"]["content"]) == {"chart_type": "PIE", "title": "Share"}
+    chart = json.loads(got["slide:2/shape:4"]["content"])
+    assert (chart["chart_type"], chart["title"]) == ("PIE", "Share")  # the values: test_charts.py
 
 
 # --- duplicates ------------------------------------------------------------------
