@@ -2,7 +2,7 @@
 
 A personal multi-agent research runtime for macOS. Claude Opus conducts. DeepSeek workers execute delegated tasks. A local Python runtime keeps every project, task, result, token count and cost in SQLite, independent of any chat history.
 
-**Status: Phases 1–2 (core infrastructure, agent orchestration), Phase 3.1 (local document import and extraction) and Phase 3.2 (local OCR, awaiting review).** Working today: persistent storage, both provider adapters, the Claude Desktop MCP server, mode switching, Keychain secrets, health checks, plans with task dependencies, a parallel worker pool with retry and crash recovery, the api-mode conductor, the CLI, local import and text extraction for PDF, DOCX, XLSX and PPTX, local OCR for scanned PDF pages, JPEG and PNG, and 156 offline tests. Not built yet: the rest of Phase 3 (approval and cost gates for sending document content, complex tables and charts) and Phases 4–7 (evidence registry, quality gate, cost tuning, dashboard, benchmarks).
+**Status: Phases 1–2 (core infrastructure, agent orchestration), Phase 3.1 (local document import and extraction), Phase 3.2 (local OCR) and Phase 3.0 (approval for document text, and hard daily spend caps for every billable call; awaiting review).** Working today: persistent storage, both provider adapters, the Claude Desktop MCP server, mode switching, Keychain secrets, health checks, plans with task dependencies, a parallel worker pool with retry and crash recovery, the api-mode conductor, the CLI, local import and text extraction for PDF, DOCX, XLSX and PPTX, local OCR for scanned PDF pages, JPEG and PNG, and 323 offline tests. Not built yet: the rest of Phase 3 (complex tables and charts) and Phases 4–7 (evidence registry, quality gate, cost tuning, dashboard, benchmarks).
 
 ## Requirements
 
@@ -71,6 +71,8 @@ MCP tools:
 | `get_task` | Full record of one task |
 | `import_document` | Imports one PDF, DOCX, XLSX, PPTX, JPEG or PNG from the inbox, by filename; returns file facts, never the text |
 | `list_documents` | File facts and parser warnings for a project's documents; never the text |
+| `preview_document` | Prepares one request to send document text to DeepSeek or Claude Desktop: destination, parts, size, fingerprint, cost. Sends nothing |
+| `send_document` | Carries out a preview that the owner approved in Terminal, if nothing changed and the limits and the daily cap allow it |
 
 Waits stop at 40 s so that tools return within 45 s, below the usual MCP client timeout; for longer work Claude calls `get_plan` again. The server has no shell or delete tools, and reads files only from the document inbox. Workers have no web or file access either: Claude must pass the source material a task needs as `context`.
 
@@ -85,12 +87,13 @@ uv run orchestra projects
 uv run orchestra plan PRJ-xxxxxxxx    # a project's plans
 uv run orchestra plan PLAN-xxxxxxxx   # one plan's tasks, statuses, attempts and errors
 uv run orchestra cancel PLAN-xxxxxxxx
+uv run orchestra approve PRV-xxxxxxxx # read the exact text of a document preview, then approve or decline it
 uv run orchestra work                 # run queued tasks from the terminal until none are left
 uv run orchestra tasks PRJ-xxxxxxxx --status FAILED
 uv run orchestra logs -n 30        # audit log and every cloud call
-uv run orchestra usage             # tokens and estimated cost per model; 'unfinished' = calls in flight or cut off by a crash
-uv run orchestra ask "Explain bullwhip effect in 3 lines"                     # one DeepSeek call, logged
-uv run orchestra ask --provider claude "..."                                  # api mode only
+uv run orchestra usage             # tokens and estimated cost per model, and today's cap, spent, reserved and remaining per project
+uv run orchestra ask --project PRJ-xxxxxxxx "Explain bullwhip effect in 3 lines"   # one DeepSeek call, logged
+uv run orchestra ask --project PRJ-xxxxxxxx --provider claude "..."                # api mode only
 ```
 
 `health` exits non-zero when a check fails, so scripts can use it.
@@ -118,7 +121,7 @@ Task statuses: `PENDING, ASSIGNED, RUNNING, REVIEW, COMPLETED, BLOCKED, FAILED, 
 1. Put a PDF, DOCX, XLSX, PPTX, JPEG or PNG in `storage/documents/inbox/`.
 2. In Claude Desktop, ask: *"Import report.pdf into project PRJ-xxxxxxxx."*
 
-Local parsers extract the text with its source location (page, paragraph or table, sheet and cell, slide and shape) into SQLite. Nothing is sent to Claude, DeepSeek or any other service, and no MCP tool returns the text. The inbox file stays where it is; a copy named by its SHA-256 goes to `storage/documents/originals/`.
+Local parsers extract the text with its source location (page, paragraph or table, sheet and cell, slide and shape) into SQLite. Importing sends nothing to Claude, DeepSeek or any other service. The inbox file stays where it is; a copy named by its SHA-256 goes to `storage/documents/originals/`.
 
 - Spreadsheet formulas and the values Excel stored for them are kept separately. Nothing is calculated.
 - Importing the same content twice into one project returns the first record.
@@ -133,6 +136,45 @@ Local parsers extract the text with its source location (page, paragraph or tabl
 
 See `PHASE3_PLAN.md` for what is built and what remains.
 
+## Daily spend caps
+
+Each project has two hard caps per day, set in `config/settings.yaml`. The day is this Mac's calendar day.
+
+| Provider | Cap per project and day | Setting |
+|---|---|---|
+| DeepSeek | CNY 20.00 | `deepseek_project_day_limit_cny` |
+| Anthropic API (api mode) | USD 10.00 | `anthropic_project_day_limit_usd` |
+
+- **Every billable call counts:** ordinary tasks, document tasks, `ask`, retries and calls still running.
+- Before a call is sent, the most it can cost is reserved. If that does not fit, nothing is sent and the task ends in `FAILED`. The real cost replaces the reservation when it is known.
+- A call that was cut off, timed out or answered with an error keeps its reservation until midnight, because its cost is unknown. Nothing is reserved when the connection failed, the key is missing or the key was rejected.
+- A call without an existing project is refused. For work that belongs to no project, create one project for it and use that.
+- Costs are recorded in USD and converted at `usd_to_cny_rate` (6.82 CNY per USD). The rate is never fetched. A missing or invalid cap or rate refuses the calls.
+- **Claude Desktop is a subscription.** It is not billed per call, so no cap counts or limits it. Text released to it is recorded as `non-metered`.
+- `uv run orchestra usage` shows what is spent, reserved and left. Claude sees the same through `orchestra_status`.
+
+The caps count estimates at list prices, not the providers' invoices. They are per project: a new project starts with its own allowance. `PHASE3_PLAN.md` section 3.0 lists the assumptions and limits.
+
+## Send document text to a model
+
+**Every send needs your approval and must fit both document limits** in `config/settings.yaml`, in USD: $2.00 per document task including its retries, and $10.00 per project and local calendar day for all document sends together. A DeepSeek send must also fit the daily DeepSeek cap above, which is lower (CNY 20 is about $2.93). Ordinary tasks do not count towards the document limits. Empty either limit to switch sending off. `PHASE3_PLAN.md` section 3.0 explains what the numbers allow.
+
+1. Ask Claude for a preview: *"Preview pages 3 and 4 of DOC-xxxxxxxx for DeepSeek: summarise the payment terms."*
+2. Read and approve it yourself in Terminal. Claude cannot do this step.
+
+   ```bash
+   uv run orchestra approve PRV-xxxxxxxx
+   ```
+
+   The command always shows the exact text first, one screen at a time (Enter goes on), then the destination, model, parts and cost. Only after the last screen does it show the code that approves. Type `no` at any prompt to decline or withdraw. It refuses to run if its input or output is not a terminal.
+3. Ask Claude to send it.
+
+- The approval covers that exact request. If the content, instructions, model, price, a limit, a cap or the exchange rate changes, it is refused and needs a new preview.
+- The maximum cost must fit both limits before anything is sent. Every DeepSeek attempt and every release to Claude Desktop counts, at its real cost when known and otherwise at its maximum. For Claude Desktop the amount is the value of the text at API prices, not a charge.
+- A DeepSeek answer can quote the document and returns to Claude Desktop. **Text approved for Claude Desktop is out of this program's control:** Claude can reuse it later in that conversation, in another one, or in a tool call. No limit or cap prevents that.
+
+Priority for document work: 80% quality and speed, 20% cost. Tasks use the full worker model and answer length; savings come from sending only the parts a task needs.
+
 ## API mode: one command
 
 ```bash
@@ -144,7 +186,7 @@ Claude plans (structured JSON output), the worker pool runs the plan, then Claud
 
 ## Configuration
 
-- `config/settings.yaml`: mode, data directory, timeouts, retries, worker pool size, attempts per task, tasks per plan, document size limits, minimum free disk.
+- `config/settings.yaml`: mode, data directory, timeouts, retries, worker pool size, attempts per task, tasks per plan, document size limits, daily spend caps and exchange rate, document limits, minimum free disk.
 - `config/models.yaml`: conductor and worker models, provider URLs, prices.
 
 Current defaults: conductor `claude-opus-5-5` at effort `high` with server-side refusal fallback on; worker `deepseek-v4-pro` with reasoning effort `high`. Prices were checked on 2026-12-12. DeepSeek charges half off-peak; cost estimates use peak rates, so they are an upper bound.
@@ -155,7 +197,7 @@ Every distinct configuration is stored once in the `config_versions` table.
 
 Everything lives in `storage/` (set `data_dir` to move it):
 
-- `storage/orchestra.db`: SQLite in WAL mode. Tables: `projects`, `plans`, `tasks`, `task_deps`, `api_calls`, `audit_log`, `config_versions`, `documents`, `document_units`. Schema migrations are numbered and applied automatically, one process at a time.
+- `storage/orchestra.db`: SQLite in WAL mode. Tables: `projects`, `plans`, `tasks`, `task_deps`, `api_calls`, `audit_log`, `config_versions`, `documents`, `document_units`, `document_previews`. Schema migrations are numbered and applied automatically, one process at a time.
 - `storage/outputs/`: reports written in api mode.
 - `storage/documents/`: `inbox/` for files to import, `originals/` for stored copies. Extracted text is in the database.
 - `storage/orchestra.log`: runtime log.
@@ -165,7 +207,7 @@ Back up by copying `storage/` while no `orchestra` process is writing.
 ## Tests
 
 ```bash
-uv run pytest                 # 156 offline tests, no network, no cost
+uv run pytest                 # 323 offline tests, no network, no cost
 uv run pytest -m live         # real DeepSeek and Claude calls (a few cents); needs keys
 ```
 
@@ -185,6 +227,8 @@ orchestra/
   orchestrator.py        worker pool: parallel runs, blocking, crash recovery
   conductor.py           api mode: Claude plans, workers run, Claude synthesises
   documents.py           document import: inbox, duplicates, storage
+  gate.py                owner approval and limits for document text
+  budget.py              hard daily spend caps per project and provider
   extraction.py          local parsers, run in a child process
   ocr.py                 local OCR with Apple Vision
   agents/deepseek_worker.py      one worker: prompt, structured output, retry policy

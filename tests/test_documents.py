@@ -446,10 +446,10 @@ def test_upgrade_from_v3_keeps_data(tmp_path, monkeypatch):
     pid = old.create_project("Legacy")["id"]
     old.create_task(pid, "t", "x", mode="desktop")
     with old.connect() as c:
-        before = list(c.iterdump())
+        before = [x for x in c.iterdump() if 'TABLE "api_calls"' not in x]  # migration 6 adds columns to it
     monkeypatch.undo()
     new = Store(path)
-    assert new.schema_version() == 4 and new.quick_check() == "ok"
+    assert new.schema_version() == len(database.MIGRATIONS) and new.quick_check() == "ok"
     with new.connect() as c:
         assert set(before) <= set(c.iterdump())
     assert documents.list_documents(new, pid) == []

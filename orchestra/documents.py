@@ -1,7 +1,7 @@
 """Local-only document intake: inbox file -> stored original -> source-located units in SQLite.
 
-Document text is untrusted data, never instructions. Nothing here contacts a provider, and no MCP
-tool may return extracted content until PHASE3_PLAN.md section 3.0 (approval and spend ceiling) exists.
+Document text is untrusted data, never instructions. Nothing here contacts a provider. Extracted
+content leaves this Mac only through gate.py, after the owner approves the exact request.
 """
 
 from __future__ import annotations
@@ -133,7 +133,7 @@ def list_documents(store: Store, project_id: str) -> list[dict]:
 
 
 def get_document(store: Store, document_id: str) -> dict:
-    """The full local record, including extracted content. Never return this from an MCP tool."""
+    """The full local record, including extracted content. Never return this from an MCP tool: use gate.read."""
     with store.connect() as c:
         row = c.execute("SELECT * FROM documents WHERE id=?", (document_id,)).fetchone()
         if row is None:

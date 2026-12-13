@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from orchestra import secrets
+from orchestra import budget, secrets
 from orchestra.config import Config
 from orchestra.database import MIGRATIONS, Store
 
@@ -65,6 +65,11 @@ def _key(provider: str, required: bool):
     return fn
 
 
+def _caps(cfg: Config):
+    return "ok", "; ".join(f"{p} {c} {limit:.2f} per project and day" for p in budget.CAPS
+                           for c, limit, _ in [budget.cap(cfg, p)])
+
+
 def _mcp_registered(cfg: Config):
     if not CLAUDE_DESKTOP_CONFIG.exists():
         return "warn", "Claude Desktop config not found"
@@ -92,6 +97,7 @@ def run(cfg: Config, online: bool = False) -> list[dict]:
         _check("mode", lambda: ("ok", cfg.mode)),
         _check("database", lambda: _database(cfg)),
         _check("disk", lambda: _disk(cfg)),
+        _check("spend caps", lambda: _caps(cfg)),
         _check("memory", _memory),
         _check("deepseek key", _key("deepseek", required=True)),
         _check("anthropic key", _key("anthropic", required=cfg.mode == "api")),

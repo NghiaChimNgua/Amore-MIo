@@ -148,7 +148,7 @@ The acceptance test (`PHASE2_ACCEPTANCE_REPORT.md`) found three defects. All thr
 
 ## 2026-12-13 — Phase 3.1: local document intake and extraction
 
-Built on an uncommitted draft (`orchestra/documents.py`, migration 4, two MCP tools, dependencies, `PHASE3_PLAN.md`). Awaiting review.
+Built on an uncommitted draft (`orchestra/documents.py`, migration 4, two MCP tools, dependencies, `PHASE3_PLAN.md`). Reviewed and committed as `4505496`.
 
 ### Changed from the draft
 
@@ -171,15 +171,15 @@ Every test ran with `ORCHESTRA_ROOT` set outside the project, so none could open
 - Migration 3 to 4 on a copy of the production backup: schema v4, `quick_check` ok, all existing rows identical in 7 tables.
 - Real `orchestra mcp` server over stdio in an isolated root, provider address unreachable: 11 tools; a 200,000-cell workbook imported in 3.1 s; duplicate and path refusal correct; 0 provider calls.
 - 60 files named `.pdf` from macOS and Homebrew: 55 read (976 pages, slowest 3.5 s); the 5 refused files are gzip data, not PDFs.
-- Not run: live provider tests, and the acceptance and recovery harnesses. `run_phase2_mcp.py` now expects 11 tools; that edit is untested.
+- Not run: live provider tests, and the acceptance and recovery harnesses. `run_phase2_mcp.py` now expects 11 tools; that edit was tested later, in 3.2.
 
 ### Note for deployment
 
-The next start of the MCP server or any `orchestra` command in this folder migrates the production database to v4. Back it up and finish the review first.
+Done: the production database has been at v4 since 10:56 local time on 2026-12-13. It was backed up first and no existing row was lost.
 
 ## 2026-12-13 — Phase 3.2: local OCR
 
-Awaiting review. No schema change: migration 4 is deployed and its tables already hold confidence, warnings and metadata.
+Reviewed and committed as `39555e9`. No schema change: migration 4 is deployed and its tables already hold confidence, warnings and metadata.
 
 ### Built
 
@@ -222,3 +222,97 @@ After Claude Desktop restarted, the owner asked for one PNG to be imported into 
 ### Note for deployment
 
 The running MCP server starts `extraction.py` from this folder for each import, but keeps the old `documents.py` in memory. Until Claude Desktop restarts, it refuses images and would store scanned PDF pages without their confidence. The restart does not change the schema. Claude Desktop was restarted at 11:28 local time, before the smoke import.
+
+## 2026-12-13 — Phase 3.0: approval and spend gate
+
+Uncommitted, awaiting review. The recommended limits were $1.00 per document task and $5.00 per project and day. **The owner set twice that on 2026-12-13: $2.00 and $10.00** in `config/settings.yaml`. The limits and the gate take effect at the next server start; every send still needs the owner's approval. `PHASE3_PLAN.md` section 3.0 has the owner's 80/20 policy, the basis for these numbers and the known limits.
+
+### Built
+
+- `orchestra/gate.py`: preview, owner approval, and the check before every send.
+- `orchestra approve PRV-...`: the owner's review in Terminal. No MCP tool can approve.
+- MCP tools `preview_document` and `send_document` (13 tools now).
+- Migration 5: one new table, `document_previews`. Needed because an approval must survive restarts and be used up in the same transaction that records the call. Migration 4 is unchanged.
+- `logged_call` and `Store.log_call` take a check that can refuse a call before it is recorded or sent.
+
+### Changes to existing behaviour
+
+- The ledger's `sent_bytes` and `sent_sha256` for DeepSeek now cover the whole request body (messages, model and settings) in real UTF-8. Vietnamese text was counted at up to three times its size before. Older rows keep their old values.
+- The "unexpected DeepSeek response shape" error no longer quotes the response.
+- For document tasks, provider error texts and the summary of a blocked worker stay out of the error fields, because those are copied to the audit log.
+
+### Decisions
+
+- A document task stores no document text in its `context`, because `get_task` returns that field over MCP. The worker rebuilds the request from the preview.
+- The approval code is the start of a hash over the whole request, its price and the limits, so it fits only the request that was shown.
+- The answer limit is stated in the request (64,000 tokens, DeepSeek's default with thinking). Without it, the cost has no upper bound.
+- The Terminal view shows control and hidden characters by number, for example `<U+202E>`, and marks every row of document text, so document text cannot forge what the owner reads.
+
+### Checks before the Codex review (commands and results)
+
+Built and tested in a separate copy with its own environment, because a server start in this folder would apply an unfinished migration to production. DeepSeek was a mock and all documents were synthetic.
+
+- `python -m pytest -q -p no:cacheprovider tests/test_gate.py`: 68 passed. Every refusal is checked for zero provider requests and no ledger row.
+- `python -m pytest -q -p no:cacheprovider`: 224 passed, 2 deselected (live tests).
+- Seventeen protections were disabled one at a time, and a test failed each time. At first the test for two simultaneous sends did not notice a missing write lock; it now does.
+- Full flow through a real MCP server and a real terminal, in a sandbox that denies the network and the production `storage/`: refused before approval, sent after it, fingerprints equal, no document text in the audit log.
+- `tests/acceptance/run_phase2_mcp.py` in the copy, same sandbox: 24 PASS, 0 FAIL, 13 tools.
+- The v4 code opened the upgraded test database, read it and wrote to it.
+- Not run: live provider tests, live recovery tests and `run_phase2_scenarios.py`.
+
+### Changes after the Codex review
+
+1. **Reading the exact text is now part of every approval.** Before, `orchestra approve` could approve without showing it, because `--text` was optional. The option is gone. The command shows the whole outgoing text one screen at a time, then the preview facts, and only then the approval code. Typing the code at an earlier prompt approves nothing. The command also refuses when its output is not a terminal; before, it checked only the input.
+2. **The day limit now covers document sends only.** Before, ordinary tasks used up the limit but were not stopped by it. Now `document_project_day_limit_usd` counts every DeepSeek attempt and every release to Claude Desktop of the project on the local calendar day, at the recorded cost or else at the reserved maximum. Ordinary tasks neither count nor are stopped. The check and the reservation are still one transaction.
+
+The limits stay at $2.00 and $10.00. Migration 5, the approval binding, the fingerprints and the refusal rules did not change.
+
+Checks (synthetic documents, mock DeepSeek, `ORCHESTRA_ROOT` outside the project):
+
+- `uv run pytest -q -p no:cacheprovider tests/test_gate.py`: 84 passed.
+- `uv run pytest -q -p no:cacheprovider`: 240 passed, 2 deselected (live tests).
+- `uv lock --check` and `git diff --check`: exit 0.
+- In the separate copy, 18 protections were disabled one at a time, and a test failed each time. They include: text not shown, only the first screen shown, code shown early, output redirected, ordinary tasks counted, failed sends not counted, UTC day instead of local day, and no write lock.
+- In the same copy, in a sandbox that denies the network and the production `storage/`: a real MCP server and a real terminal. Piped input, redirected output and no terminal were each refused with exit 1. The approval showed the text over several screens before the code, the send worked after it, the Claude Desktop fingerprint matched, and the audit log held no document text.
+- `tests/acceptance/run_phase2_mcp.py`, same copy and sandbox: 24 PASS, 0 FAIL, 13 tools.
+- Not run: live provider tests, live recovery tests and `run_phase2_scenarios.py`.
+
+### Hard daily caps per project and provider
+
+Uncommitted, awaiting review. The owner asked for separate caps on every billable call: **CNY 20 per project and day for DeepSeek, USD 10 per project and day for the Anthropic API**, with costs converted at **6.82 CNY per USD**. The rate was 6.70 at first; the owner approved 6.82 the same day, because DeepSeek's price lists in yuan and dollars are 6.818 apart. Settings: `deepseek_project_day_limit_cny`, `anthropic_project_day_limit_usd`, `usd_to_cny_rate`. Both document limits stay ($2.00 and $10.00).
+
+Built:
+
+- `orchestra/budget.py`: caps, conversion, the maximum of a call, and the check. `logged_call` runs the check in the transaction that records the call, so it covers every DeepSeek and Anthropic call.
+- Migration 6: `api_calls.reserved_usd` (the maximum, held until the real cost is known) and `api_calls.billing` (`metered` or `non-metered`). Migrations 1 to 5 are unchanged.
+- `orchestra usage`, `orchestra_status`, `orchestra health` and the document preview show the caps. Refusals are in the audit log as `budget.refused`.
+
+Changes to existing behaviour:
+
+- A billable call without an existing project is refused. `orchestra ask` now needs `--project`.
+- Every DeepSeek request states its answer limit: 64,000 tokens, or 128,000 at effort `max`. These are DeepSeek's defaults, so answers do not get shorter.
+- Claude calls: the SDK's own retries are off, because they would bypass the cap and the ledger. `complete()` retries as often as before (`max_retries`), and each attempt is checked and recorded. The waits are fixed (2 s, 4 s) and do not follow the `retry-after` header.
+- The recorded cost of a Claude call now includes an attempt that was declined before a fallback model answered. Before, only the last attempt was counted. A final refusal now has its cost recorded too.
+- The ledger fingerprint of a Claude call now covers all request settings, as for DeepSeek.
+- An answer without token counts is recorded with an unknown cost instead of 0.
+- Changing a cap or the rate invalidates open document approvals.
+
+Decisions:
+
+- An error answer keeps its reservation, also a 429 or 503. DeepSeek's documentation says that it bills the input of a request rejected by its safety review (HTTP 400), and no statement was found that other errors are free. The exceptions are certain: nothing was sent, or the key was rejected.
+- Calls recorded before migration 6 without a cost count at their maximum on the day they were made.
+- The exchange rate must be from 5 to 10, so that a reversed rate (0.149) or a lost decimal point cannot switch the cap off.
+
+Checks (synthetic data, mock providers, `ORCHESTRA_ROOT` outside the project):
+
+- `uv run pytest -q -p no:cacheprovider tests/test_budget.py tests/test_gate.py`: 167 passed (80 and 87).
+- `uv run pytest -q -p no:cacheprovider`: 323 passed, 2 deselected (live tests).
+- `uv lock --check` and `git diff --check`: exit 0.
+- In the separate copy, 26 protections were disabled one at a time, and a test failed each time.
+- In the same copy, in a sandbox that denies the network and the production `storage/`: the real MCP server and Terminal flow worked as before; `tests/acceptance/run_phase2_mcp.py`: 24 PASS, 0 FAIL; `tests/acceptance/run_phase2_scenarios.py`: 81 PASS, 0 FAIL.
+- The v4 code opened a v6 test database, read it and wrote to it.
+- Not run: live provider tests and live recovery tests.
+
+### Note for deployment
+
+The next start of the MCP server or any `orchestra` command in this folder migrates the production database from v4 to v6. Finish the review and back it up first. **Until Claude Desktop restarts, its running servers use the old code and enforce no cap.**

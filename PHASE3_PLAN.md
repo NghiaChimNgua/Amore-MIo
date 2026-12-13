@@ -5,9 +5,9 @@
 | Part | State |
 |---|---|
 | 3.1 Local intake and digital text extraction | Built, committed (`4505496`) and in use: production is at schema v4 |
-| 3.0 Data and cost gates | Not started. Required before any document content may reach a model provider or Claude Desktop |
-| 3.2 Scanned documents and images (OCR) | **Built and tested on synthetic files, awaiting review.** One live smoke import worked; 33 of its 196 regions need review |
-| 3.3 Complex tables, charts and analysis handoff | Not started; blocked by 3.0 |
+| 3.0 Data and cost gates | **Built and tested with synthetic files and a mock provider, awaiting review.** The owner set the document limits and the daily provider caps on 2026-12-13. They take effect at the next server start |
+| 3.2 Scanned documents and images (OCR) | Built, reviewed and committed (`39555e9`). One live smoke import worked; 33 of its 196 regions need a check against the original |
+| 3.3 Complex tables, charts and analysis handoff | Not started; needs 3.0 reviewed |
 
 ## Goal
 
@@ -32,7 +32,82 @@ Let AI Orchestra ingest local documents, extract useful content without losing i
 
 ## Work sequence
 
-### 3.0 — Data and cost gates
+### 3.0 — Data and cost gates (built, awaiting review)
+
+**Owner's policy (2026-12-13): 80% output quality and speed, 20% cost.** Use the best quality and speed per unit of cost, and spend more when that clearly improves the result. Avoid wasteful calls, redundant agents and unnecessary document text. 80/20 is a priority, not a split of dollars.
+
+How the policy is applied: document tasks use the configured worker model at its configured effort, with the full 64,000-token answer allowance. Nothing is downgraded to save money. Waste is cut by sending only the selected parts, leaving out OCR box coordinates, and never sending one approval twice, except for retries of a failed DeepSeek call.
+
+Flow (`orchestra/gate.py`):
+
+1. Claude calls `preview_document`. It stores one exact request and returns its destination, model, document hash, parts, size, SHA-256 and cost. It sends nothing and returns no document text.
+2. The owner runs `uv run orchestra approve PRV-...` in Terminal. It always shows the exact text, one screen at a time, then the preview facts, and only then the code that approves this request. No option skips the text, and typing the code early approves nothing. `no` declines it, or withdraws an earlier approval. Both input and output must be a terminal, and no MCP tool can approve.
+3. Claude calls `send_document`. In the transaction that records the call, the gate rebuilds the request, compares it with the approved one and checks both document limits and, for DeepSeek, the daily provider cap. Only then is it sent.
+
+Done:
+
+- [x] Two destinations: a DeepSeek worker, and Claude Desktop. No path exists for other providers.
+- [x] The approval covers the exact request: content, instructions, model, effort, answer limit, endpoint, price, both document limits, both daily caps and the exchange rate. Any change invalidates it.
+- [x] Missing, invalid or exceeded limits, a missing price and a missing approval refuse the request before any byte leaves.
+- [x] Both document limits count document sends only: every DeepSeek attempt, including retries, and every release to Claude Desktop. Ordinary tasks do not count here; the daily provider caps below cover them.
+- [x] A send counts on the local calendar day on which it starts: at its recorded cost, or at its maximum while it runs, when it failed or was cut off, and always for Claude Desktop. An approval that was not sent reserves nothing.
+- [x] The check and the reservation are one database transaction, so two sends at once cannot both use the last of a limit.
+- [x] Audit log: `document.preview`, `document.approved` or `document.declined`, `document.released`, `document.refused` with the reason. The call ledger holds the result, fingerprint and actual cost. Neither holds document text.
+- [x] Migration 5 adds one table, `document_previews`. It changes no existing table. The v4 code still works on an upgraded database, but its health check reports the version difference.
+
+**Daily provider caps (`orchestra/budget.py`), set by the owner on 2026-12-13.** Hard caps for each project and local calendar day, on every billable call:
+
+| Setting in `config/settings.yaml` | Cap | What it allows |
+|---|---|---|
+| `deepseek_project_day_limit_cny` | **CNY 20.00** (about $2.93) | A small task reserves about CNY 1.74 and a task with 100 KB of text CNY 2.64. At the cost of the recorded long tasks: roughly 55 to 140 tasks |
+| `anthropic_project_day_limit_usd` | **USD 10.00** | Anthropic API only (api mode). One call reserves about $3.21 |
+| `usd_to_cny_rate` | **6.82** CNY per USD | Converts the ledger's USD for the DeepSeek cap. Values outside 5 to 10 are refused |
+
+- [x] One place checks every billable call: `logged_call`, in the transaction that records the call. It covers ordinary tasks, document tasks, `ask`, the api-mode conductor and every retry.
+- [x] A call reserves its maximum. The real cost replaces it when it is known. Calls that are running, cut off, timed out or answered with an error keep the reservation. The cost is recorded as 0 only when nothing was sent (no connection, no key) or the key was rejected (401).
+- [x] A missing or invalid cap, rate or price refuses the call. So does a call without an existing project.
+- [x] Claude retries are separate ledger calls. The SDK's hidden retries are off.
+- [x] When a declined Claude request runs again on a fallback model, both attempts are counted.
+- [x] Claude Desktop releases are recorded as `non-metered`. They need the owner's approval as before and count towards no provider cap.
+- [x] Migration 6 adds `reserved_usd` and `billing` to `api_calls`. Migrations 1 to 5 are unchanged. The v4 code still reads and writes an upgraded database.
+
+**Exchange rate.** 6.82, approved by the owner, effective 2026-12-13. The first choice was 6.70, but that was below both comparisons:
+
+- DeepSeek's own lists give 9.00 yuan and $1.32 for the same input tokens, which is 6.818. At 6.82 the cap also holds if the account is billed in yuan. At 6.70 a full cap could have cost about CNY 20.35.
+- The PBOC central parity was 6.7088 on 2026-12-11, according to news reports.
+
+Both figures come from search results, not from the pages themselves. Check the rate again when DeepSeek changes its prices.
+
+**Document limits set by the owner on 2026-12-13.** These are extra limits for document text, in USD. DeepSeek sends alone reach the daily cap of CNY 20 before the document limit of $10.00 per day, so that limit now matters only when text also goes to Claude Desktop. There it limits the amount of text, not a bill. The per-task limit of $2.00 (CNY 13.64) still applies to both. The recommendation was $1.00 and $5.00; the owner chose twice that.
+
+| Setting in `config/settings.yaml` | USD | What it allows |
+|---|---|---|
+| `document_task_limit_usd` | **2.00** | A task with 100 KB of text costs at most $0.39 per attempt, so all three attempts fit even at the maximum cost. Three attempts fit up to about 310 KB, one attempt up to about 1.3 MB |
+| `document_project_day_limit_usd` | **10.00** | All document sends of one project in one day, to both destinations. DeepSeek sends alone stop earlier, at CNY 20: 7 such tasks at their maximum cost |
+
+Assumptions behind the numbers:
+
+- Peak prices from `config/models.yaml`, checked 2026-12-12: `deepseek-v4-pro` $1.32 input and $3.96 output per million tokens. Off-peak is half.
+- The maximum counts every byte as one token, plus 1,000 tokens of overhead, plus a full 64,000-token answer ($0.25). Real use is much lower: the three recorded long tasks cost $0.0214, $0.0283 and $0.0535. They had no document input.
+- The estimate in a preview uses 3 bytes per token and the average answer length in the ledger.
+- Claude Desktop is a subscription without a price per call. For the document limits, its text counts at the API input price of the configured conductor ($4.00 per million tokens), so 2.00 allows about 499 KB.
+- The maximum of a Claude API call is a full 64,000-token answer ($1.28) plus a second full answer from the dearest fallback model in the price list ($1.92, including the first answer as its input). Anthropic's documentation describes one fallback for `fallbacks: "default"`.
+
+Known limits:
+
+- [ ] **After approval, the runtime cannot control the text inside Claude Desktop.** Claude can reuse it later in the conversation, in another conversation, or in a tool call such as an ordinary DeepSeek task. The tool instructions forbid that last case and the preview says so, but nothing enforces it. A spend cap limits money, not reuse.
+- [ ] A DeepSeek worker's answer can quote the document, and it returns to Claude Desktop. The preview says this, so one approval covers both.
+- [ ] The gate protects against MCP calls. A program that runs as this Mac user with a terminal, such as a coding agent, could open a terminal of its own and run `orchestra approve`, or edit the settings or database. The command proves that the text was displayed, not that a person read it.
+- [ ] Claude Desktop does not reveal its model, so a model change there cannot invalidate an approval.
+- [ ] Approvals do not expire with time.
+- [ ] The caps are per project. Claude can create projects over MCP, and each starts with its own allowance. The tool instructions forbid using this to get around a cap, but no cap covers all projects together.
+- [ ] **Failed calls can use up a day.** Their cost is unknown, so each keeps its maximum reserved until midnight: about 11 small DeepSeek calls, or 3 Claude API calls. The owner can raise a cap for the day.
+- [ ] The caps count estimates from the price list. DeepSeek counts at peak prices, which is too high off-peak. Use of the same API keys outside this program is not counted.
+- [ ] A task that a cap refuses ends in `FAILED`. It does not wait for the next day.
+- [ ] The upper bound relies on DeepSeek counting thinking tokens inside `max_tokens`. This has not been checked with a live call.
+- [ ] If every attempt fails without a recorded cost, the third attempt of a request above about 310 KB, or any attempt once the daily cap is full, can be refused. It then needs a new preview.
+
+Original scope:
 
 Before adding any provider call that can receive document content:
 
@@ -43,7 +118,7 @@ Before adding any provider call that can receive document content:
 
 Until both approval and a spend ceiling exist, the document pipeline is local-only.
 
-### 3.1 — Local intake and digital text extraction (built, awaiting review)
+### 3.1 — Local intake and digital text extraction (built, reviewed)
 
 Done:
 
@@ -76,7 +151,7 @@ Original scope:
 - Store normalized units with stable source locators so later tasks can cite the exact source.
 - MCP may import from the controlled inbox and list metadata. Extracted contents stay local until a separate approval and budget gate permits a specific transmission.
 
-### 3.2 — Scanned documents and images (built, awaiting review)
+### 3.2 — Scanned documents and images (built, reviewed)
 
 Done:
 
@@ -127,7 +202,6 @@ Each document record should include its project, original filename, media type, 
 
 ## Decisions still needed before cloud analysis
 
-- Numeric spend ceiling per upload/task and per project/day.
 - Confirm or change the size limits now in `config/settings.yaml`: 50 MiB per source file, 250 MiB expanded for Office archives.
 - Which benchmark documents to use for extraction quality. Prefer synthetic/public samples first; use private business documents only when explicitly selected by the owner.
 

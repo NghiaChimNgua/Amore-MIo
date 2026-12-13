@@ -10,8 +10,10 @@ import sys
 import time
 from pathlib import Path
 
-from orchestra import config, health, secrets
+from orchestra import budget, config, gate, health, secrets
+from orchestra.budget import BudgetError
 from orchestra.database import InvalidTransition, NotFound, Store
+from orchestra.gate import GateError
 from orchestra.integrations.base import ModeError, ProviderError
 
 
@@ -165,12 +167,52 @@ def cmd_logs(cfg, args):
             "output_tokens", "cost_usd", "latency_ms", "error"])
 
 
+def _plain(text: object) -> str:
+    # Document text and file names are untrusted: escape codes and hidden characters are shown by number, never run.
+    return "".join(ch if ch.isprintable() or ch == "\n" else f"<U+{ord(ch):04X}>" for ch in str(text))
+
+
+def cmd_approve(cfg, args):
+    # Both ends: with the output redirected, the owner would approve text that was never on the screen.
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise ValueError("approval needs a person reading and typing in Terminal")
+    store = _store(cfg)
+    facts, text, code = gate.owner_view(cfg, store, args.preview_id)
+    size = shutil.get_terminal_size()
+    width, height = max(size.columns - 2, 20), max(size.lines - 2, 5)
+    # Every row is marked, also the rest of a long line, so document text cannot pass for the preview below.
+    rows = [("| " if i == 0 else ": ") + line[i:i + width]
+            for line in _plain(text).split("\n") for i in range(0, max(len(line), 1), width)]
+    print(f"== exact text to send, {len(rows)} rows ==\n"
+          "| starts a line, : continues it, <U+....> is a hidden character")
+    for start in range(0, len(rows), height):  # one screen at a time; the code comes only after the last row
+        reply = input(f"-- {start} of {len(rows)} rows. Enter: go on, no: decline --").strip() if start else ""
+        if reply.lower() == "no":
+            print(gate.decide(cfg, store, args.preview_id, "no"))
+            return
+        if reply:
+            raise ValueError("stopped before the end of the text. Nothing changed.")
+        print("\n".join(rows[start:start + height]))
+    print("\n== preview ==")
+    for name, value in facts.items():
+        print(f"{name:20} " + _plain(", ".join(value) if isinstance(value, list) else value).replace("\n", " "))
+    print(f"\nType {code} to approve exactly this request, or no to decline. Anything else changes nothing.")
+    print(gate.decide(cfg, store, args.preview_id, input("> ")))
+
+
 def cmd_usage(cfg, args):
-    _table(_store(cfg).usage_summary(args.project),
+    store = _store(cfg)
+    _table(store.usage_summary(args.project),
            ["provider", "model", "calls", "errors", "unfinished", "input_tokens", "output_tokens",
-            "cache_read_tokens", "cost_usd"])
+            "cache_read_tokens", "cost_usd", "reserved_usd", "billing"])
     print("\nCosts are estimates at peak rates from config/models.yaml. 'unfinished' calls are in flight\n"
-          "or were cut off by a crash; their cost is unknown and not in cost_usd.")
+          "or were cut off by a crash. A call without a known cost is not in cost_usd: its maximum is in\n"
+          "reserved_usd. 'non-metered' is text released to Claude Desktop, a subscription.")
+    print("\n== daily caps per project, today ==")
+    caps = budget.overview(cfg, store, args.project)
+    _table(caps, ["project", "provider", "currency", "cap", "spent", "reserved", "remaining"])
+    for problem in dict.fromkeys(r["error"] for r in caps if "error" in r):
+        print(f"error: {problem}")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -201,7 +243,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("ask", help="send one prompt to a provider (billed; logged)")
     s.add_argument("prompt")
     s.add_argument("--provider", choices=["deepseek", "claude"], default="deepseek")
-    s.add_argument("--project", help="file the cost under this project id")
+    s.add_argument("--project", help="project id that pays for the call; needed, because the daily caps are per project")
     s.set_defaults(fn=cmd_ask)
 
     sub.add_parser("work", help="run queued tasks until none are left").set_defaults(fn=cmd_work)
@@ -214,6 +256,10 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("plan", help="show a plan (PLAN-...) or list a project's plans (PRJ-...)")
     s.add_argument("id")
     s.set_defaults(fn=cmd_plan)
+
+    s = sub.add_parser("approve", help="read the exact text of one document preview (PRV-...), then approve or decline")
+    s.add_argument("preview_id")
+    s.set_defaults(fn=cmd_approve)
 
     s = sub.add_parser("cancel", help="cancel a plan's tasks that have not started")
     s.add_argument("plan_id")
@@ -229,7 +275,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("-n", type=int, default=20)
     s.set_defaults(fn=cmd_logs)
 
-    s = sub.add_parser("usage", help="token and cost totals per model")
+    s = sub.add_parser("usage", help="token and cost totals per model, and today's spend caps")
     s.add_argument("--project")
     s.set_defaults(fn=cmd_usage)
     return p
@@ -244,10 +290,10 @@ def main(argv: list[str] | None = None) -> int:
         cfg = config.load()
         _setup_logging(cfg)
         return args.fn(cfg, args) or 0
-    except (config.ConfigError, ModeError, ProviderError, ValueError, NotFound, InvalidTransition) as e:
+    except (BudgetError, config.ConfigError, GateError, ModeError, ProviderError, ValueError, NotFound, InvalidTransition) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, EOFError):  # Ctrl-C or Ctrl-D at a prompt
         return 130
 
 

@@ -52,5 +52,6 @@ def test_claude_api_mode(live, monkeypatch):
     need("anthropic")
     monkeypatch.setenv("ORCHESTRA_MODE", "api")
     cfg = config.load()
-    r = claude_api.complete(cfg, Store(cfg.db_path), "Reply with the single word: ready")
+    store = Store(cfg.db_path)
+    r = claude_api.complete(cfg, store, "Reply with the single word: ready", project_id=store.create_project("live")["id"])
     assert "ready" in r.text.lower() and r.cost_usd > 0

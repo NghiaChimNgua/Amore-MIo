@@ -68,7 +68,7 @@ def validate(output: object) -> list[str]:
     return problems
 
 
-def _untrusted(text: str, source: str) -> str:
+def untrusted(text: str, source: str) -> str:
     # no breaking out of the wrapper, whatever the case or spacing of the closing tag
     safe = re.sub(r"(?i)<\s*/\s*untrusted_data", "&lt;/untrusted_data", text)
     return f"\n\n<untrusted_data source=\"{source}\">\n{safe}\n</untrusted_data>"
@@ -78,10 +78,10 @@ def build_prompt(task: dict, dependencies: list[dict] = ()) -> str:
     prompt = f"<task id=\"{task['id']}\">\nTitle: {task['title']}\n\nInstructions:\n{task['instructions']}\n</task>"
     for dep in dependencies:
         result = {k: (dep["result"] or {}).get(k) for k in RESULT_FIELDS_FOR_DEPENDENTS}
-        prompt += _untrusted(json.dumps(result, ensure_ascii=False, indent=1),
+        prompt += untrusted(json.dumps(result, ensure_ascii=False, indent=1),
                              f"result of earlier task {dep['task_key'] or dep['id']}: {dep['title'][:80]}")
     if task["context"]:
-        prompt += _untrusted(task["context"], "context from the conductor")
+        prompt += untrusted(task["context"], "context from the conductor")
     return prompt
 
 
@@ -98,16 +98,21 @@ def retry_or_fail(cfg: Config, store: Store, task_id: str, error: str, *,
 
 def run_task(cfg: Config, store: Store, task_id: str) -> dict:
     """Run a task the orchestrator has claimed (status ASSIGNED)."""
+    from orchestra import gate  # here, because gate imports this module
     store.transition(task_id, "RUNNING")
     task = store.get_task(task_id)
 
     def fail(error: str, retryable: bool, result: dict | None = None) -> dict:
         return retry_or_fail(cfg, store, task_id, error, retryable=retryable, result=result)
 
+    preview_id = gate.for_task(store, task_id)
     try:
-        res = deepseek_api.complete(cfg, store, system=SYSTEM_PROMPT,
-                                    prompt=build_prompt(task, store.dependency_results(task_id)),
-                                    json_output=True, project_id=task["project_id"], task_id=task_id)
+        if preview_id:
+            res = gate.run(cfg, store, preview_id, task_id)
+        else:
+            res = deepseek_api.complete(cfg, store, system=SYSTEM_PROMPT,
+                                        prompt=build_prompt(task, store.dependency_results(task_id)),
+                                        json_output=True, project_id=task["project_id"], task_id=task_id)
     except Exception as e:  # never leave a task stuck in RUNNING
         return fail(f"{type(e).__name__}: {e}", getattr(e, "retryable", False))
     if res.stop_reason != "stop":
@@ -124,5 +129,7 @@ def run_task(cfg: Config, store: Store, task_id: str) -> dict:
     if output["status"] == "completed":
         return store.transition(task_id, "COMPLETED", result=output)
     if output["status"] == "blocked":
-        return store.transition(task_id, "BLOCKED", result=output, error=output["summary"][:500])
+        # errors go to the audit log, which must not hold document text
+        error = "the worker reported blocked; see its result" if preview_id else output["summary"][:500]
+        return store.transition(task_id, "BLOCKED", result=output, error=error)
     return fail(f"worker reported status {output['status']!r}", retryable=False, result=output)

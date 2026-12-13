@@ -24,5 +24,25 @@ max_tasks_per_plan: 12
 document_max_file_mb: 50
 document_max_expanded_mb: 250   # uncompressed size of one DOCX, XLSX or PPTX, or of one decoded image
 
+# Hard daily spend caps for each project: every billable call to the provider counts, which means ordinary tasks,
+# document tasks, retries and calls still running. The day is this Mac's calendar day. A call reserves the most it
+# can cost until its real cost is known. A missing or invalid value refuses every call to that provider.
+# Owner's caps, set 2026-12-13. Claude Desktop is a subscription: it is not billed per call, and no cap counts it.
+deepseek_project_day_limit_cny: 20.00
+anthropic_project_day_limit_usd: 10.00   # the Anthropic API only (api mode)
+
+# CNY per USD. Costs are recorded in USD; this converts them for the DeepSeek cap. Never fetched at runtime.
+# Source: DeepSeek's own price lists, CNY 9.00 and USD 1.32 for the same input tokens (6.818, rounded up), so the cap
+# also holds if the account is billed in yuan. Approved by the owner, effective 2026-12-13.
+# For comparison: the PBOC central parity was 6.7088 on 2026-12-11 (from news reports).
+usd_to_cny_rate: 6.82
+
+# Extra limits for sending document text to DeepSeek or Claude Desktop, in USD. Owner's limits, set 2026-12-13.
+# Empty either one to switch sending off. Basis: PHASE3_PLAN.md, section 3.0. Ordinary tasks do not count here.
+# A DeepSeek document task must fit these limits and the daily DeepSeek cap above; the lower one wins.
+# For Claude Desktop they count what the text would cost at API prices. That limits its amount, not a bill.
+document_task_limit_usd: 2.00          # one approved request, including its retries
+document_project_day_limit_usd: 10.00  # all document sends of one project in one local calendar day
+
 # `orchestra health` fails below this much free SSD space.
 min_free_disk_gb: 20

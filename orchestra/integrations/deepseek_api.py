@@ -5,6 +5,8 @@ Plain HTTPS (POST /chat/completions). Works in both modes.
 
 from __future__ import annotations
 
+from typing import Callable
+
 import httpx
 
 from orchestra import secrets
@@ -26,7 +28,7 @@ def _http(cfg: Config) -> httpx.Client:
 def _key() -> str:
     key = secrets.get("deepseek")
     if not key:
-        raise ProviderError("DeepSeek API key not set. Run `orchestra secrets set deepseek`.")
+        raise ProviderError("DeepSeek API key not set. Run `orchestra secrets set deepseek`.", cost_usd=0.0)
     return key
 
 
@@ -35,7 +37,7 @@ def _parse(data: dict) -> LLMResult:
         choice = data["choices"][0]
         u = data.get("usage") or {}
     except (KeyError, IndexError, TypeError) as e:
-        raise ProviderError(f"unexpected DeepSeek response shape: {str(data)[:300]}") from e
+        raise ProviderError("unexpected DeepSeek response shape") from e  # the body may quote a document
     details = u.get("prompt_tokens_details") or {}
     hit = u.get("prompt_cache_hit_tokens", details.get("prompt_cache_hit_tokens", details.get("cached_tokens", 0))) or 0
     prompt = u.get("prompt_tokens", 0) or 0
@@ -51,36 +53,51 @@ def _parse(data: dict) -> LLMResult:
     )
 
 
-def complete(cfg: Config, store: Store, *, system: str, prompt: str, json_output: bool = False,
-             purpose: str = "worker", project_id: str | None = None, task_id: str | None = None,
-             model: str | None = None) -> LLMResult:
+def body(cfg: Config, *, system: str, prompt: str, json_output: bool = False, model: str | None = None) -> dict:
+    """The JSON body of one request."""
     role = cfg.role("worker")
+    effort = role.get("reasoning_effort", "high")
     body = {
         "model": model or role["model"],
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-        "reasoning_effort": role.get("reasoning_effort", "high"),
+        "reasoning_effort": effort,
         "stream": False,
+        # Always stated, also when it is DeepSeek's default with thinking: without it the cost has no upper bound.
+        "max_tokens": int(role.get("max_tokens") or (128_000 if effort == "max" else 64_000)),
     }
-    if "max_tokens" in role:  # unset: DeepSeek's default (64K with thinking, 128K at max effort)
-        body["max_tokens"] = int(role["max_tokens"])
     if json_output:
         body["response_format"] = {"type": "json_object"}  # the prompt must also ask for JSON
+    return body
 
+
+def complete(cfg: Config, store: Store, *, system: str, prompt: str, json_output: bool = False,
+             purpose: str = "worker", project_id: str | None = None, task_id: str | None = None,
+             model: str | None = None) -> LLMResult:
+    return send(cfg, store, body(cfg, system=system, prompt=prompt, json_output=json_output, model=model),
+                purpose=purpose, project_id=project_id, task_id=task_id)
+
+
+def send(cfg: Config, store: Store, body: dict, *, purpose: str, project_id: str | None = None,
+         task_id: str | None = None, check: Callable | None = None) -> LLMResult:
+    """Send one request body. `check` may refuse it first; gate.py passes one for document content."""
     def call() -> LLMResult:
         headers = {"Authorization": f"Bearer {_key()}"}
         try:
             with _http(cfg) as http:
                 r = http.post("/chat/completions", json=body, headers=headers)
         except httpx.HTTPError as e:
-            raise ProviderError(f"Cannot reach DeepSeek: {type(e).__name__}: {e}", retryable=True) from e
+            unsent = isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout))
+            raise ProviderError(f"Cannot reach DeepSeek: {type(e).__name__}: {e}", retryable=True,
+                                cost_usd=0.0 if unsent else None) from e
         if r.status_code != 200:
-            raise ProviderError(f"DeepSeek API error {r.status_code}: {r.text[:500]}",
-                                retryable=r.status_code in RETRYABLE_STATUS)
+            detail = "" if check else f": {r.text[:500]}"  # an error body may quote the document
+            raise ProviderError(f"DeepSeek API error {r.status_code}{detail}",
+                                retryable=r.status_code in RETRYABLE_STATUS,
+                                cost_usd=0.0 if r.status_code == 401 else None)
         return _parse(r.json())
 
     return logged_call(cfg, store, provider="deepseek", model=body["model"], purpose=purpose,
-                       payload={"messages": body["messages"]}, call=call,
-                       project_id=project_id, task_id=task_id)
+                       payload=body, call=call, project_id=project_id, task_id=task_id, check=check)
 
 
 def check_online(cfg: Config) -> str:
