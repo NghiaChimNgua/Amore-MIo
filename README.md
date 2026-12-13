@@ -2,7 +2,7 @@
 
 A personal multi-agent research runtime for macOS. Claude Opus conducts. DeepSeek workers execute delegated tasks. A local Python runtime keeps every project, task, result, token count and cost in SQLite, independent of any chat history.
 
-**Status: Phases 1–2 (core infrastructure, agent orchestration), Phase 3.1 (local document import and extraction), Phase 3.2 (local OCR), Phase 3.3 (local extraction of tables and charts), Phase 3.0 (approval for document text, and hard daily spend caps for every billable call) and Phase 4 (evidence registry and quality gate).** Working today: persistent storage, both provider adapters, the Claude Desktop MCP server, mode switching, Keychain secrets, health checks, plans with task dependencies, a parallel worker pool with retry and crash recovery, the api-mode conductor, the CLI, local import and text extraction for PDF, DOCX, XLSX and PPTX, local OCR for scanned PDF pages, JPEG and PNG, tables with rows and columns from PDFs and scans, chart values from Office files, a local check of the evidence for every finding, and 433 offline tests. Not built yet: the last part of Phase 3 (reading charts that exist only as a picture) and Phases 5–7 (cost tuning, dashboard, benchmarks).
+**Status: Phases 1–2 (core infrastructure, agent orchestration), Phase 3.1 (local document import and extraction), Phase 3.2 (local OCR), Phase 3.3 (local extraction of tables and charts), Phase 3.0 (approval for document text, and hard daily spend caps for every billable call) and Phase 4 (evidence registry and quality gate).** Phase 5 (cost tuning: DeepSeek's off-peak rate) is built but not yet reviewed and not in use. Working today: persistent storage, both provider adapters, the Claude Desktop MCP server, mode switching, Keychain secrets, health checks, plans with task dependencies, a parallel worker pool with retry and crash recovery, the api-mode conductor, the CLI, local import and text extraction for PDF, DOCX, XLSX and PPTX, local OCR for scanned PDF pages, JPEG and PNG, tables with rows and columns from PDFs and scans, chart values from Office files, a local check of the evidence for every finding, and 488 offline tests. Not built yet: the last part of Phase 3 (reading charts that exist only as a picture) and Phases 6–7 (dashboard, benchmarks).
 
 ## Requirements
 
@@ -94,7 +94,7 @@ uv run orchestra review TASK-xxxxxxxx # one task's findings and evidence; for a 
 uv run orchestra work                 # run queued tasks from the terminal until none are left
 uv run orchestra tasks PRJ-xxxxxxxx --status FAILED
 uv run orchestra logs -n 30        # audit log and every cloud call
-uv run orchestra usage             # tokens and estimated cost per model, and today's cap, spent, reserved and remaining per project
+uv run orchestra usage             # tokens and estimated cost per model, today's cap, spent, reserved and remaining per project, and the rate now
 uv run orchestra ask --project PRJ-xxxxxxxx "Explain bullwhip effect in 3 lines"   # one DeepSeek call, logged
 uv run orchestra ask --project PRJ-xxxxxxxx --provider claude "..."                # api mode only
 ```
@@ -177,13 +177,14 @@ Each project has two hard caps per day, set in `config/settings.yaml`. The day i
 
 - **Every billable call counts:** ordinary tasks, document tasks, `ask`, retries and calls still running.
 - Before a call is sent, the most it can cost is reserved. If that does not fit, nothing is sent and the task ends in `FAILED`. The real cost replaces the reservation when it is known.
+- DeepSeek charges half outside its peak hours (01:00–04:00 and 06:00–10:00 UTC, Monday to Friday). The reservation is always at the full price. The recorded cost is halved only if the whole call, with five minutes before and after it, was outside those hours. No task waits for a cheaper hour.
 - A call that was cut off, timed out or answered with an error keeps its reservation until midnight, because its cost is unknown. Nothing is reserved when the connection failed, the key is missing or the key was rejected.
 - A call without an existing project is refused. For work that belongs to no project, create one project for it and use that.
 - Costs are recorded in USD and converted at `usd_to_cny_rate` (6.82 CNY per USD). The rate is never fetched. A missing or invalid cap or rate refuses the calls.
 - **Claude Desktop is a subscription.** It is not billed per call, so no cap counts or limits it. Text released to it is recorded as `non-metered`.
 - `uv run orchestra usage` shows what is spent, reserved and left. Claude sees the same through `orchestra_status`.
 
-The caps count estimates at list prices, not the providers' invoices. They are per project: a new project starts with its own allowance. `PHASE3_PLAN.md` section 3.0 lists the assumptions and limits.
+The caps count estimates at list prices, not the providers' invoices. They are per project: a new project starts with its own allowance. `PHASE3_PLAN.md` section 3.0 and `PHASE5_PLAN.md` list the assumptions and limits.
 
 ## Send document text to a model
 
@@ -217,9 +218,9 @@ Claude plans (structured JSON output), the worker pool runs the plan, then Claud
 ## Configuration
 
 - `config/settings.yaml`: mode, data directory, timeouts, retries, worker pool size, attempts per task, tasks per plan, document size limits, daily spend caps and exchange rate, document limits, minimum free disk.
-- `config/models.yaml`: conductor and worker models, provider URLs, prices.
+- `config/models.yaml`: conductor and worker models, provider URLs, prices, DeepSeek's peak hours and off-peak rate.
 
-Current defaults: conductor `claude-opus-5-5` at effort `high` with server-side refusal fallback on; worker `deepseek-v4-pro` with reasoning effort `high`. Prices were checked on 2026-12-12. DeepSeek charges half off-peak; cost estimates use peak rates, so they are an upper bound.
+Current defaults: conductor `claude-opus-5-5` at effort `high` with server-side refusal fallback on; worker `deepseek-v4-pro` with reasoning effort `high`. Prices and peak hours were checked on 2026-12-13 and are never fetched: check them again when a provider announces a change. `PHASE5_PLAN.md` lists the sources.
 
 Every distinct configuration is stored once in the `config_versions` table.
 
@@ -237,7 +238,7 @@ Back up by copying `storage/` while no `orchestra` process is writing.
 ## Tests
 
 ```bash
-uv run pytest                 # 433 offline tests, no network, no cost
+uv run pytest                 # 488 offline tests, no network, no cost
 uv run pytest -m live         # real DeepSeek and Claude calls (a few cents); needs keys
 ```
 

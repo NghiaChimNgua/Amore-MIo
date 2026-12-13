@@ -40,12 +40,12 @@ def _parse(data: dict) -> LLMResult:
         raise ProviderError("unexpected DeepSeek response shape") from e  # the body may quote a document
     details = u.get("prompt_tokens_details") or {}
     hit = u.get("prompt_cache_hit_tokens", details.get("prompt_cache_hit_tokens", details.get("cached_tokens", 0))) or 0
-    prompt = u.get("prompt_tokens", 0) or 0
+    prompt, miss = (u.get(k, 0) or 0 for k in ("prompt_tokens", "prompt_cache_miss_tokens"))
     return LLMResult(
         text=choice["message"].get("content") or "",
         model=data.get("model", ""),
         stop_reason=choice.get("finish_reason") or "",
-        input_tokens=prompt - hit,
+        input_tokens=max(prompt - hit, miss),  # equal, by the documentation; if not, the higher cost counts
         output_tokens=u.get("completion_tokens", 0) or 0,
         cache_read_tokens=hit,
         reasoning_tokens=(u.get("completion_tokens_details") or {}).get("reasoning_tokens", 0) or 0,

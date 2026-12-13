@@ -80,7 +80,7 @@ def logged_call(cfg: Config, store: Store, *, provider: str, model: str, purpose
         store.audit("runtime", "budget.refused", project_id,
                     {"provider": provider, "purpose": purpose, "task": task_id, "reason": str(e)})
         raise
-    start = time.monotonic()
+    start, began = time.monotonic(), budget.now()
     try:
         result = call()
     except Exception as e:
@@ -88,10 +88,11 @@ def logged_call(cfg: Config, store: Store, *, provider: str, model: str, purpose
                           cost_usd=getattr(e, "cost_usd", None),
                           latency_ms=int((time.monotonic() - start) * 1000))
         raise
-    # A fallback or versioned model name missing from the price list is priced as the requested model.
+    # If another model answered, the dearer of the two counts; a name missing from the price list counts as the requested one.
     if result.cost_usd is None and result.input_tokens + result.cache_read_tokens + result.output_tokens:
         # without token counts the cost stays unknown, not zero
-        result.cost_usd = estimate_cost(cfg.price(result.model) or cfg.price(model), result)
+        dearest = max(estimate_cost(cfg.price(m) or cfg.price(model), result) for m in (model, result.model))
+        result.cost_usd = dearest * budget.share(cfg, provider, began, budget.now())
     store.finish_call(call_id, status="ok", latency_ms=int((time.monotonic() - start) * 1000),
                       input_tokens=result.input_tokens, output_tokens=result.output_tokens,
                       cache_read_tokens=result.cache_read_tokens, cache_write_tokens=result.cache_write_tokens,

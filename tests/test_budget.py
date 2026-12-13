@@ -2,6 +2,7 @@
 
 import json
 import threading
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import httpx
@@ -12,7 +13,7 @@ from orchestra import budget, cli, config, database, gate, planner
 from orchestra.budget import BudgetError
 from orchestra.database import Store
 from orchestra.integrations import claude_api, claude_desktop_mcp, deepseek_api
-from orchestra.integrations.base import ProviderError
+from orchestra.integrations.base import LLMResult, ProviderError, logged_call
 from orchestra.orchestrator import Orchestrator
 
 DEEPSEEK_CAP, ANTHROPIC_CAP, RATE = budget.SETTINGS
@@ -308,6 +309,103 @@ def test_an_old_call_without_a_reservation_counts_at_its_maximum(cfg, store, pro
         budget.maximum(cfg, provider, model, 100, 64_000) * TO_CAP[provider])
 
 
+# --- peak and off-peak -----------------------------------------------------------
+
+def at(day, clock):
+    """A moment in UTC. 2026-12-14 is a Monday."""
+    return datetime.fromisoformat(f"2026-12-{day}T{clock}").replace(tzinfo=timezone.utc)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """The times that a call starts and ends."""
+    def set_(start, end):
+        times = iter((start, end))
+        monkeypatch.setattr(budget, "now", lambda: next(times))
+    return set_
+
+
+SATURDAY = at(19, "02:00"), at(19, "02:10")
+
+
+@pytest.mark.parametrize("start, end, share", [
+    (at(14, "02:00"), at(14, "02:10"), 1), (at(18, "09:00"), at(18, "09:30"), 1),
+    (at(14, "04:30"), at(14, "05:30"), 0.5), (at(14, "10:30"), at(14, "23:00"), 0.5),
+    (at(19, "02:00"), at(19, "09:00"), 0.5), (at(20, "07:00"), at(20, "08:00"), 0.5),  # the weekend
+    (at(14, "00:30"), at(14, "01:10"), 1),    # runs into peak hours
+    (at(14, "03:50"), at(14, "04:30"), 1),    # runs out of them
+    (at(14, "04:30"), at(14, "10:30"), 1),    # spans them
+    (at(20, "23:00"), at(21, "00:30"), 0.5), (at(20, "23:00"), at(21, "01:30"), 1),    # Sunday night to Monday
+    (at(18, "10:30"), at(21, "00:30"), 0.5), (at(18, "10:30"), at(22, "00:30"), 1),    # days, after a sleeping Mac
+    (at(14, "00:54"), at(14, "00:54"), 0.5), (at(14, "00:56"), at(14, "00:56"), 1),    # five minutes of margin
+    (at(14, "04:04"), at(14, "04:04"), 1), (at(14, "04:06"), at(14, "04:06"), 0.5),
+    (at(19, "02:10"), at(19, "02:00"), 1)])   # the clock went backwards: the times prove nothing
+def test_the_off_peak_share_needs_the_whole_call_outside_peak_hours(cfg, start, end, share):
+    assert budget.share(cfg, "deepseek", start, end) == share
+    assert budget.share(cfg, "anthropic", start, end) == 1
+    del cfg.models["off_peak"]
+    assert budget.share(cfg, "deepseek", start, end) == 1
+
+
+CACHED = {"prompt_tokens": 1000, "completion_tokens": 2000, "prompt_cache_hit_tokens": 400,
+          "prompt_cache_miss_tokens": 600}
+
+
+@pytest.mark.parametrize("times, share", [
+    (SATURDAY, 0.5), ((at(14, "00:30"), at(14, "01:10")), 1), ((at(14, "03:50"), at(14, "04:30")), 1)])
+def test_a_finished_call_costs_the_rate_of_its_hours_and_reserves_the_peak_price(cfg, store, project, providers,
+                                                                                  clock, times, share):
+    during = []
+    providers.hold = lambda: during.append(today(cfg, store, "deepseek", project["id"])["reserved"])
+    providers.reply = CACHED
+    clock(*times)
+    result = call(cfg, store, "deepseek", project["id"])
+    [row] = store.recent("api_calls")
+    assert row["cost_usd"] == result.cost_usd == pytest.approx(
+        share * (600 * 1.32 + 400 * 0.044 + 2000 * 3.96) / 1e6)
+    assert row["reserved_usd"] == pytest.approx(((row["sent_bytes"] + 1000) * 1.32 + 64_000 * 3.96) / 1e6)
+    assert during == [pytest.approx(row["reserved_usd"] * 6.7)]
+    assert today(cfg, store, "deepseek", project["id"])["spent"] == pytest.approx(row["cost_usd"] * 6.7)
+
+
+def test_a_call_must_fit_at_the_peak_price_off_peak_too(cfg, store, project, providers, clock):
+    clock(*SATURDAY)
+    record(store, "deepseek", project["id"], (20 - 0.75 * need(cfg, store, "deepseek")) / 6.7)
+    providers.sent.clear()
+    with pytest.raises(BudgetError, match="Over the daily deepseek cap"):
+        call(cfg, store, "deepseek", project["id"])
+    assert providers.sent == []
+
+
+@pytest.mark.parametrize("reply", [httpx.ReadTimeout, 503, {}])
+def test_an_unknown_cost_stays_at_the_peak_maximum_off_peak_too(cfg, store, project, providers, clock, reply):
+    clock(*SATURDAY)
+    providers.reply = reply
+    try:
+        call(cfg, store, "deepseek", project["id"])
+    except ProviderError:
+        pass
+    [row] = store.recent("api_calls")
+    assert row["cost_usd"] is None
+    assert today(cfg, store, "deepseek", project["id"])["reserved"] == pytest.approx(
+        ((row["sent_bytes"] + 1000) * 1.32 + 64_000 * 3.96) / 1e6 * 6.7)
+
+
+@pytest.mark.parametrize("asked, served", [("deepseek-v4-pro", "deepseek-flash"), ("deepseek-flash", "deepseek-v4-pro"),
+                                          ("deepseek-v4-pro", "unlisted")])
+def test_a_call_answered_by_another_model_costs_the_dearer_one(cfg, store, project, asked, served):
+    def answer():
+        return LLMResult(text="x", model=served, stop_reason="stop", input_tokens=1000, output_tokens=2000)
+    cost = logged_call(cfg, store, provider="deepseek", model=asked, purpose="worker", payload={"max_tokens": 10},
+                       call=answer, project_id=project["id"]).cost_usd
+    assert cost == pytest.approx((1000 * 1.32 + 2000 * 3.96) / 1e6)
+
+
+def test_claude_costs_the_same_at_every_hour(cfg, store, project, clock):
+    clock(*SATURDAY)
+    assert call(cfg, store, "anthropic", project["id"]).cost_usd == pytest.approx((1000 * 4 + 500 * 20) / 1e6)
+
+
 # --- retries ---------------------------------------------------------------------
 
 def work(cfg, store):
@@ -482,6 +580,15 @@ def test_usage_shows_caps_and_reservations(cfg, store, project, capsys):
     assert float(table[start + 3]) == pytest.approx(shipped[RATE])
     assert float(table[start + 4]) == pytest.approx(shipped[RATE] / 2)
     assert "anthropic" in table and "metered" in out
+
+
+@pytest.mark.parametrize("now, rate", [(at(14, "02:00"), "100%"), (at(19, "02:00"), "50%")])
+def test_usage_shows_the_peak_hours_and_the_rate_now(cfg, store, monkeypatch, capsys, now, rate):
+    monkeypatch.setattr(budget, "now", lambda: now)
+    assert cli.main(["usage"]) == 0
+    out = " ".join(capsys.readouterr().out.split())
+    assert "Peak hours of deepseek: 01:00-04:00, 06:00-10:00 UTC, Monday to Friday" in out
+    assert f"outside them 50% of the listed price. Now: {rate}." in out
 
 
 @pytest.mark.anyio

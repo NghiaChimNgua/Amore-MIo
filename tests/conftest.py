@@ -1,9 +1,10 @@
 import shutil
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
-from orchestra import config, health, planner, secrets
+from orchestra import budget, config, health, planner, secrets
 from orchestra.agents import deepseek_worker
 from orchestra.database import Store
 
@@ -19,6 +20,8 @@ def root(tmp_path, monkeypatch):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(secrets, "_keychain", lambda provider: None)
     monkeypatch.setattr(health, "CLAUDE_DESKTOP_CONFIG", tmp_path / "claude_desktop_config.json")
+    # a Wednesday in DeepSeek's peak hours, so that costs do not depend on when the tests run
+    monkeypatch.setattr(budget, "now", lambda: datetime(2026, 12, 16, 2, tzinfo=timezone.utc))
     return tmp_path
 
 

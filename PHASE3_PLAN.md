@@ -87,7 +87,7 @@ Both figures come from search results, not from the pages themselves. Check the 
 
 Assumptions behind the numbers:
 
-- Peak prices from `config/models.yaml`, checked 2026-12-12: `deepseek-v4-pro` $1.32 input and $3.96 output per million tokens. Off-peak is half.
+- Peak prices from `config/models.yaml`, checked 2026-12-12: `deepseek-v4-pro` $1.32 input and $3.96 output per million tokens. Off-peak is half; Phase 5 (`PHASE5_PLAN.md`) counts that for finished calls, never for the maximum.
 - The maximum counts every byte as one token, plus 1,000 tokens of overhead, plus a full 64,000-token answer ($0.25). Real use is much lower: the three recorded long tasks cost $0.0214, $0.0283 and $0.0535. They had no document input.
 - The estimate in a preview uses 3 bytes per token and the average answer length in the ledger.
 - Claude Desktop is a subscription without a price per call. For the document limits, its text counts at the API input price of the configured conductor ($4.00 per million tokens), so 2.00 allows about 499 KB.
@@ -102,7 +102,7 @@ Known limits:
 - [ ] Approvals do not expire with time.
 - [ ] The caps are per project. Claude can create projects over MCP, and each starts with its own allowance. The tool instructions forbid using this to get around a cap, but no cap covers all projects together.
 - [ ] **Failed calls can use up a day.** Their cost is unknown, so each keeps its maximum reserved until midnight: about 11 small DeepSeek calls, or 3 Claude API calls. The owner can raise a cap for the day.
-- [ ] The caps count estimates from the price list. DeepSeek counts at peak prices, which is too high off-peak. Use of the same API keys outside this program is not counted.
+- [ ] The caps count estimates from the price list. Until Phase 5 is in use, DeepSeek counts at peak prices, which is too high off-peak. Use of the same API keys outside this program is not counted.
 - [ ] A task that a cap refuses ends in `FAILED`. It does not wait for the next day.
 - [ ] The upper bound relies on DeepSeek counting thinking tokens inside `max_tokens`. This has not been checked with a live call.
 - [ ] If every attempt fails without a recorded cost, the third attempt of a request above about 310 KB, or any attempt once the daily cap is full, can be refused. It then needs a new preview.

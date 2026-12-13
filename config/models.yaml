@@ -1,6 +1,6 @@
 # Model roles and prices. Prices are USD per 1M tokens and change over time: re-check them.
-#   Anthropic: https://platform.claude.com/docs/en/about-claude/pricing   (checked 2026-12-12)
-#   DeepSeek:  https://api-docs.deepseek.com/quick_start/pricing           (checked 2026-12-12)
+#   Anthropic: https://platform.claude.com/docs/en/about-claude/pricing   (checked 2026-12-13)
+#   DeepSeek:  https://api-docs.deepseek.com/quick_start/pricing           (checked 2026-12-13)
 
 conductor:            # used only in api mode; in desktop mode Claude Desktop conducts
   provider: anthropic
@@ -20,10 +20,19 @@ providers:
   deepseek:
     base_url: https://api.deepseek.com
 
-# DeepSeek bills half these rates off-peak. Costs below use peak rates, so they are an upper bound.
+# The DeepSeek prices are its peak prices. Every call reserves the most it can cost at these prices.
+# deepseek-v4-pro: DeepSeek's news of 2026-09-10 says that its requests are billed at the lower deepseek-flash prices
+# until V4.1-Pro launches, but the pricing page lists the price below. The higher one stays.
 pricing:
   claude-opus-5-5: {input: 4.00, output: 20.00, cache_read: 0.20, cache_write: 5.00}
   claude-opus-5:   {input: 5.00, output: 25.00, cache_read: 0.50, cache_write: 6.25}   # possible refusal fallback
   claude-opus-4-8: {input: 5.00, output: 25.00, cache_read: 0.50, cache_write: 6.25}   # possible refusal fallback
   deepseek-v4-pro: {input: 1.32, output: 3.96, cache_read: 0.044}
   deepseek-flash:  {input: 0.30, output: 1.20, cache_read: 0.006}
+
+# The rate of a finished call outside peak hours, as a share of the prices above, for every kind of token. Peak hours are
+# whole hours in UTC, Monday to Friday. Same DeepSeek page as above (checked 2026-12-13). It does not say which moment of
+# a call counts, so the whole call must be off-peak; it names no holiday dates, so holidays count as weekdays.
+# Without this block every call counts at the full price. Anthropic documents no such rate.
+off_peak:
+  deepseek: {share: 0.5, peak_hours_utc: [[1, 4], [6, 10]]}

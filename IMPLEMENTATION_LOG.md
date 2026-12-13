@@ -449,3 +449,39 @@ One paid DeepSeek task, sent through the live MCP server with a short made-up te
 - 831 input and 1,533 output tokens, 16.6 s, about $0.0072.
 - A search of the audit log for three phrases of the text found none.
 - Not shown by this test: documents, scans, evidence from earlier tasks, a held result and the owner's decision on it, and how often harder material is held.
+
+## 2026-12-13 — Phase 5: cost tuning
+
+Not yet reviewed and not in use. Built on the branch `phase5-cost-tuning-20261213`, which starts at `d7e9558`. `PHASE5_PLAN.md` is the specification; none existed before. No change to the caps, the document limits, the exchange rate, the models, effort, answer length, workers, retries, the approval rules or the schema.
+
+### Built
+
+- `budget.share`: the part of the list price that a finished DeepSeek call costs. It is half only if the whole call, with a margin of five minutes, was outside the documented peak hours.
+- `logged_call` applies it to the recorded cost. The reservation before the call is unchanged, at the full peak price.
+- The peak hours and the share are in `config/models.yaml` (`off_peak`). A malformed rule is refused when the configuration is loaded.
+- `orchestra usage` prints the peak hours and the rate at that moment.
+
+### Prices
+
+Checked on 2026-12-13 on the providers' own pages, listed in `PHASE5_PLAN.md`. No price in `config/models.yaml` changed. DeepSeek does not document which moment of a call sets its rate, and its pages disagree about the price of `deepseek-v4-pro`; in both cases the higher cost counts.
+
+### Found and fixed while testing
+
+- Contradictory token counts from DeepSeek (more cached tokens than prompt tokens) gave a negative number of uncached tokens, and so too low a cost. The higher uncached count is now used, and never less than zero.
+- A `deepseek-v4-pro` call whose reply named `deepseek-flash` would have counted at the much lower Flash prices, although DeepSeek's pages disagree about that rate. The dearer of the requested and the answering model now counts.
+- The expected costs in the tests and in the acceptance harness would have depended on the hour of the run. Both now use a fixed time in peak hours.
+
+### Checks (commands and results)
+
+Every test ran in a separate copy of the repository, with `ORCHESTRA_ROOT` outside the project, isolated databases and mock providers. No provider was called.
+
+- The new tests were run before the code existed: 42 failed, 107 passed (`tests/test_budget.py`, `tests/test_config.py`, `tests/test_providers.py`). The test for an answer from another model was written later and also failed before its fix.
+- `.venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_budget.py tests/test_config.py tests/test_providers.py tests/test_gate.py`: 239 passed.
+- `.venv/bin/python -B -m pytest -v -p no:cacheprovider`, the whole offline suite, run once: 488 passed, 0 failed, 2 deselected (live tests), in 53 seconds. Only documentation changed after this run.
+- `orchestra/database.py` and `config/settings.yaml` are unchanged, so there is no migration to test.
+- The acceptance harness was only imported, not run. Also not run: live, public-corpus, mutation and stress tests.
+- Not checked: the recorded costs against DeepSeek's own billing.
+
+### Note for deployment
+
+There is no migration. Claude Desktop has to be restarted to load the new code. The off-peak rate then applies to new calls; recorded costs stay. Document previews that wait for approval stay valid, because the maximum cost does not change.

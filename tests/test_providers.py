@@ -50,6 +50,17 @@ def _message(stop_reason="end_turn"):
     )
 
 
+@pytest.mark.parametrize("usage, uncached, cached", [
+    ({"prompt_tokens": 1000, "prompt_cache_hit_tokens": 400, "prompt_cache_miss_tokens": 600}, 600, 400),
+    ({"prompt_tokens": 1000, "prompt_cache_hit_tokens": 400}, 600, 400),
+    ({"prompt_tokens": 1000, "prompt_cache_hit_tokens": 400, "prompt_cache_miss_tokens": 900}, 900, 400),
+    ({"prompt_tokens": 100, "prompt_cache_hit_tokens": 400}, 0, 400),  # never a negative cost
+    ({"prompt_tokens": 1000}, 1000, 0)])
+def test_contradictory_cache_counts_never_lower_the_cost(usage, uncached, cached):
+    r = deepseek_api._parse({"choices": [{"message": {"content": "x"}}], "usage": usage})
+    assert (r.input_tokens, r.cache_read_tokens) == (uncached, cached)
+
+
 def test_claude_refuses_in_desktop_mode(cfg, store):
     with pytest.raises(ModeError):
         claude_api.complete(cfg, store, "hi", project_id=store.create_project("P")["id"])
