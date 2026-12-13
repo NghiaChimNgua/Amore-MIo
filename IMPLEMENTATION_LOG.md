@@ -452,7 +452,7 @@ One paid DeepSeek task, sent through the live MCP server with a short made-up te
 
 ## 2026-12-13 — Phase 5: cost tuning
 
-Not yet reviewed and not in use. Built on the branch `phase5-cost-tuning-20261213`, which starts at `d7e9558`. `PHASE5_PLAN.md` is the specification; none existed before. No change to the caps, the document limits, the exchange rate, the models, effort, answer length, workers, retries, the approval rules or the schema.
+Merged into `main` as `a7a7bbc` (pull request #4) and in use since 2026-12-13; see the deployment below. Built on the branch `phase5-cost-tuning-20261213`, which starts at `d7e9558`. `PHASE5_PLAN.md` is the specification; none existed before. No change to the caps, the document limits, the exchange rate, the models, effort, answer length, workers, retries, the approval rules or the schema.
 
 ### Built
 
@@ -485,3 +485,19 @@ Every test ran in a separate copy of the repository, with `ORCHESTRA_ROOT` outsi
 ### Note for deployment
 
 There is no migration. Claude Desktop has to be restarted to load the new code. The off-peak rate then applies to new calls; recorded costs stay. Document previews that wait for approval stay valid, because the maximum cost does not change.
+
+### Deployment (2026-12-13)
+
+- Before: 6 tasks, all `COMPLETED`, no call running and no document preview waiting for approval.
+- Backup with SQLite's backup function: `storage/backups/orchestra-pre-phase5-20261213-213505.db`. Its content was the same as production. It is on the same disk as the database.
+- The project folder went from `d7e9558` to `main` at `a7a7bbc`. The dependencies did not change and the schema stayed at v7.
+- The owner restarted Claude Desktop. Both old servers were gone, the new ones started after the code update, and all 9 health checks were OK over MCP. Every row of the backup was still there; the start added one configuration version and three audit entries.
+
+### First real call (2026-12-13)
+
+One paid DeepSeek task, sent through the live MCP server with a short made-up text as `context`, on a Sunday at 14:45 UTC, so outside peak hours.
+
+- 756 uncached input, 0 cached input and 810 output tokens, 9.1 s. Recorded cost $0.002103, which is half of $0.004206 at the peak price. Both figures were calculated again from the stored tokens, outside the runtime.
+- The reservation was $0.2587, the maximum at the full peak price.
+- The task was `COMPLETED` on the first attempt, with both findings `sourced`.
+- Not shown by this call: a call in or across peak hours, cached input, and what DeepSeek really charged.

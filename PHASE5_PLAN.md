@@ -2,13 +2,13 @@
 
 The earlier documents name Phase 5 but do not specify it. The only concrete item is "exact off-peak pricing" (`IMPLEMENTATION_LOG.md`, Phase 1); the budgets once planned here were built in Phase 3.0. This file is the specification.
 
-**Status: built and tested with mock providers on 2026-12-13; not yet reviewed and not in use.** No real DeepSeek call has been counted with it.
+**Status: built, merged (pull request #4) and in use since 2026-12-13.** Tests use mock providers. One real DeepSeek call, outside peak hours and without cached input, was recorded at half price, as expected.
 
 ## Goal
 
 Count what a DeepSeek call really costs, where DeepSeek documents it, without counting less than it can cost at the documented prices.
 
-Until now every DeepSeek call counts at the peak price. DeepSeek charges half outside its peak hours. All priced calls in the production ledger so far ran on a weekend, so they count at twice their documented price, and outside peak hours the CNY 20 cap stops a project after about CNY 10 of real spending.
+Before Phase 5 every DeepSeek call counted at the peak price, although DeepSeek charges half outside its peak hours. All priced calls in the production ledger until then ran on a weekend, so they count at twice their documented price. Outside peak hours the CNY 20 cap stopped a project after about CNY 10 of real spending.
 
 ## Owner's policy
 
@@ -78,7 +78,7 @@ What the pages leave open, and what the runtime does:
 
 - **This does not lower DeepSeek's bill.** It corrects the count. Off-peak, a project can now do up to twice as much work before the cap stops it, so its real spending can come closer to CNY 20.
 - **The half price depends on this file being right.** If DeepSeek ends the discount or moves its peak hours, off-peak calls count too low, by up to half, until `config/models.yaml` is changed. The same holds for any price rise. Check the page when DeepSeek announces new prices.
-- The costs are estimates. They have never been compared with a DeepSeek invoice or balance.
+- The costs are estimates. They have never been compared with a DeepSeek invoice or balance. A real call in or across peak hours, or with cached input, has not been recorded with this code yet.
 - A call near or across peak hours, or in peak hours on a Chinese public holiday, can count at up to twice its real cost.
 - The ledger does not store which rate was used. It follows from the start time, the duration and the tokens of the call.
 - Costs recorded before Phase 5 stay at the peak price, so totals in `orchestra usage` mix both.
