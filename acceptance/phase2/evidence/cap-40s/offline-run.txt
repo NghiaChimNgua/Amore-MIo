@@ -1,6 +1,6 @@
 ============================= test session starts ==============================
-platform darwin -- Python 3.12.14, pytest-9.2.0, pluggy-1.7.0 -- /Users/nghianguyen/Developer/Amore mio/.venv/bin/python
-rootdir: /Users/nghianguyen/Developer/Amore mio
+platform darwin -- Python 3.12.14, pytest-9.2.0, pluggy-1.7.0 -- <project>/.venv/bin/python
+rootdir: <project>
 configfile: pyproject.toml
 testpaths: tests
 plugins: anyio-4.16.0

@@ -14,7 +14,7 @@ Use from a normal Chat, which report section 11 step 4 asks for, is therefore st
 | Check | Observed |
 |---|---|
 | `git status --short --branch` | `## main...origin/main`, no changes |
-| New backup | `~/Documents/Codex/Amore-mio-backups/orchestra-20261213-014503-before-live-tests.db` |
+| New backup | `<backups>/orchestra-20261213-014503-before-live-tests.db` |
 | Backup `PRAGMA quick_check` | `ok`, schema v3 |
 | Row counts, source = backup | projects 1, plans 1, tasks 2, task_deps 1, api_calls 2, audit_log 19, config_versions 2 |
 | Full `.dump` hash, source = backup | `4c5fad8cf435ad1d` (first 16 hex digits of SHA-256) |
@@ -77,7 +77,7 @@ Test A cost 2.7 times the top of the $0.01 to $0.02 estimate, mostly because of 
 
 Plan `PLAN-b73c9805`, task `TASK-90053b03`, model `deepseek-v4-pro`. One task: an analysis of safety stock policy, about 3,000 words.
 
-Before the test: new backup `~/Documents/Codex/Amore-mio-backups/orchestra-20261213-092750-before-test-b.db`, `quick_check` `ok`, all 7 row counts and the full `.dump` hash (`32c6ad9ec50d8e37`) equal to the source.
+Before the test: new backup `<backups>/orchestra-20261213-092750-before-test-b.db`, `quick_check` `ok`, all 7 row counts and the full `.dump` hash (`32c6ad9ec50d8e37`) equal to the source.
 
 | Time | Event | Source |
 |---|---|---|
@@ -140,7 +140,7 @@ Two notes above treat the missing `tools/call` lines in `mcp-server-ai-orchestra
 
 ## Test C: long task submitted by the user from Claude Desktop, with the 40 s cap
 
-The owner approved one extra task and ran the prompt, which asked for a normal Chat. Backup before the run: `~/Documents/Codex/Amore-mio-backups/orchestra-20261213-093406-before-chat-test.db` (`quick_check` `ok`, row counts equal to the source).
+The owner approved one extra task and ran the prompt, which asked for a normal Chat. Backup before the run: `<backups>/orchestra-20261213-093406-before-chat-test.db` (`quick_check` `ok`, row counts equal to the source).
 
 Plan `PLAN-8a522c0f`, task `TASK-744c6abe`, model `deepseek-v4-pro`.
 

@@ -1,4 +1,4 @@
-MCP server starting (mode=desktop, db=/Users/nghianguyen/Developer/Amore mio/acceptance/phase2/roots/mcp-093231/storage/orchestra.db)
+MCP server starting (mode=desktop, db=<project>/acceptance/phase2/roots/mcp-093231/storage/orchestra.db)
 Tool 'create_project' failed: "Error executing tool create_project: a project named 'Acceptance' already exists"
 HTTP Request: POST https://api.deepseek.com/chat/completions "HTTP/1.1 200 OK"
 HTTP Request: POST https://api.deepseek.com/chat/completions "HTTP/1.1 200 OK"
@@ -7,10 +7,10 @@ Tool 'get_task' failed: 'Error executing tool get_task: task TASK-nope not found
 Tool 'get_plan' failed: 'Error executing tool get_plan: plan PLAN-nope not found'
 Tool 'submit_plan' failed: 'Error executing tool submit_plan: dependency cycle: a -> b -> a'
 HTTP Request: POST https://api.deepseek.com/chat/completions "HTTP/1.1 200 OK"
-MCP server starting (mode=desktop, db=/Users/nghianguyen/Developer/Amore mio/acceptance/phase2/roots/mcp-093231/storage/orchestra.db)
-recovered TASK-c6683c1d (worker process Nghias-MacBook-Air.local:62396 exited)
+MCP server starting (mode=desktop, db=<project>/acceptance/phase2/roots/mcp-093231/storage/orchestra.db)
+recovered TASK-c6683c1d (worker process <host>:62396 exited)
 HTTP Request: POST https://api.deepseek.com/chat/completions "HTTP/1.1 200 OK"
-MCP server starting (mode=api, db=/Users/nghianguyen/Developer/Amore mio/acceptance/phase2/roots/mcp-093231/storage/orchestra.db)
+MCP server starting (mode=api, db=<project>/acceptance/phase2/roots/mcp-093231/storage/orchestra.db)
 Tool 'submit_plan' failed: 'Error executing tool submit_plan: Runtime is in api mode, so the API conductor owns planning. Run `orchestra mode desktop` to conduct from Claude Desktop.'
 Tool 'delegate_task' failed: 'Error executing tool delegate_task: Runtime is in api mode, so the API conductor owns planning. Run `orchestra mode desktop` to conduct from Claude Desktop.'
 PASS 9 tools listed 

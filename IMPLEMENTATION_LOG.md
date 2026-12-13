@@ -378,3 +378,7 @@ Checks:
 - Follow-up to the test: it could pass without any call of the slow step. It now requires exactly one call, which uses up the budget, and checks the OCR text and page text of the pages read after it.
 - `uv run pytest -q -p no:cacheprovider`: 394 passed, 2 deselected (live tests), run once.
 - Not repeated: the comparison with public files, the accuracy and timing measurements, and the test with protections disabled.
+
+## 2026-12-13 — Evidence of the Phase 2 live acceptance sanitized
+
+In `acceptance/phase2/evidence/cap-40s/` and `live-desktop-20261213.md`, personal machine details were replaced with placeholders: `<project>` for the absolute path of this folder and `<host>` for the local host name, as in the other evidence files that use them, and `<backups>` for the backup folder outside the project. Nothing else in these files changed: results, times, process numbers and file names are as recorded. The earlier versions remain in the Git history.

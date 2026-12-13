@@ -975,7 +975,7 @@
    "detail": [
     "TASK-c6683c1d",
     "RUNNING",
-    "Nghias-MacBook-Air.local:62396",
+    "<host>:62396",
     1
    ]
   },
@@ -1059,10 +1059,10 @@
    "check": "audit trail records the lost worker",
    "result": "PASS",
    "detail": [
-    "{\"from\": \"PENDING\", \"owner\": \"Nghias-MacBook-Air.local:62396\", \"to\": \"ASSIGNED\"}",
+    "{\"from\": \"PENDING\", \"owner\": \"<host>:62396\", \"to\": \"ASSIGNED\"}",
     "{\"error\": null, \"from\": \"ASSIGNED\", \"retry_in_s\": null, \"to\": \"RUNNING\"}",
-    "{\"error\": \"retry after: worker lost: worker process Nghias-MacBook-Air.local:62396 exited\", \"from\": \"RUNNING\", \"retry_in_s\": 0, \"to\": \"PENDING\"}",
-    "{\"from\": \"PENDING\", \"owner\": \"Nghias-MacBook-Air.local:62414\", \"to\": \"ASSIGNED\"}",
+    "{\"error\": \"retry after: worker lost: worker process <host>:62396 exited\", \"from\": \"RUNNING\", \"retry_in_s\": 0, \"to\": \"PENDING\"}",
+    "{\"from\": \"PENDING\", \"owner\": \"<host>:62414\", \"to\": \"ASSIGNED\"}",
     "{\"error\": null, \"from\": \"ASSIGNED\", \"retry_in_s\": null, \"to\": \"RUNNING\"}",
     "{\"error\": null, \"from\": \"RUNNING\", \"retry_in_s\": null, \"to\": \"COMPLETED\"}"
    ]
