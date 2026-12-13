@@ -1,5 +1,5 @@
 """Worker pool: runs ready tasks in parallel, blocks tasks whose dependencies gave up,
-and takes back tasks from workers that died.
+takes back tasks from workers that died, and finishes checks that were interrupted.
 
 Any number of processes may run an Orchestrator on the same database (the MCP
 server, `orchestra work`, `orchestra run`). Claiming is atomic and the worker
@@ -15,7 +15,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Callable
 
-from orchestra import config
+from orchestra import config, quality
 from orchestra.agents import deepseek_worker
 from orchestra.database import InvalidTransition, Store
 
@@ -51,6 +51,7 @@ class Orchestrator:
         cfg = self._load()
         store = Store(cfg.db_path)
         self._recover(cfg, store)
+        self._finish_reviews(store)
         self._block_stranded(store)
         lease_s = int(cfg.settings.get("request_timeout_s", 1800)) + LEASE_MARGIN_S
         limit = int(cfg.settings.get("cloud_workers", 3))
@@ -97,13 +98,31 @@ class Orchestrator:
                 except InvalidTransition:
                     pass  # it finished in the meantime
 
+    def _finish_reviews(self, store: Store) -> None:
+        """Check results whose worker stopped after storing them. This needs no new call."""
+        for t in store.list_tasks(status="REVIEW"):
+            with self._lock:
+                if t["id"] in self._inflight:
+                    continue  # its worker is checking it now
+            try:
+                quality.review(store, t["id"])
+            except InvalidTransition:
+                pass  # another process finished it
+            except Exception:  # for example a locked database: try again in the next pass, and let other tasks run
+                log.exception("the review of %s did not finish", t["id"])
+
     def _block_stranded(self, store: Store) -> None:
         for t in store.stranded_tasks():
+            outlook = "it waits for the owner's decision" if t["dep_status"] == "ESCALATED" else "it will not run"
             try:
-                store.transition(t["id"], "BLOCKED",
-                                 error=f"dependency {t['dep_id']} is {t['dep_status']}; it will not run")
+                store.transition(t["id"], "BLOCKED", error=f"dependency {t['dep_id']} is {t['dep_status']}; {outlook}")
             except InvalidTransition:
                 pass  # already handled through another dependency
+        for task_id in store.released_tasks():
+            try:
+                store.transition(task_id, "PENDING")
+            except InvalidTransition:
+                pass  # cancelled, or released by another process
 
     # --- loops ---------------------------------------------------------------
 

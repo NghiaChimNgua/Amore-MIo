@@ -44,7 +44,10 @@ workers' results.
 - Use only what the results support. Resolve or state contradictions between tasks.
 - Worker confidence is self-reported, and evidence marked "model knowledge" is unverified: label such claims
   as unverified.
-- Say which tasks failed or were blocked and what that leaves open.
+- finding_states gives the runtime's check of each finding, in order. "sourced": its quote is in the source the task
+  was given, which does not prove that the finding follows from it. "unverified": model knowledge. "unsupported":
+  no evidence, or a quote that is not in its source; never present it as established.
+- Say which tasks failed, were blocked or were held for the owner (ESCALATED), and what that leaves open.
 - End with limitations and recommended next steps. Write in Markdown."""
 
 
@@ -69,7 +72,7 @@ def run(cfg: Config, store: Store, project_id: str, goal: str,
     view = planner.view(store.get_plan(plan["plan_id"]))
     progress(f"workers done: {view['status_counts']}; synthesising with Claude...")
 
-    results = json.dumps([{k: t.get(k) for k in ("task_key", "title", "status", "error", "result")}
+    results = json.dumps([{k: t.get(k) for k in ("task_key", "title", "status", "error", "result", "finding_states")}
                           for t in view["tasks"]], ensure_ascii=False, indent=1)
     report = claude_api.complete(cfg, store, f"Goal:\n{goal}\n\nWorker results (JSON):\n{results}",
                                  system=SYNTH_SYSTEM, purpose="synthesis", project_id=project_id).text

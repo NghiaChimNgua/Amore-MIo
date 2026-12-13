@@ -10,7 +10,7 @@ import sys
 import time
 from pathlib import Path
 
-from orchestra import budget, config, gate, health, secrets
+from orchestra import budget, config, gate, health, quality, secrets
 from orchestra.budget import BudgetError
 from orchestra.database import InvalidTransition, NotFound, Store
 from orchestra.gate import GateError
@@ -200,6 +200,37 @@ def cmd_approve(cfg, args):
     print(gate.decide(cfg, store, args.preview_id, input("> ")))
 
 
+def cmd_review(cfg, args):
+    store = _store(cfg)
+    if not args.task_id:
+        _table(store.list_tasks(status="ESCALATED"), ["id", "title", "error"])
+        return
+    r = quality.registry(store, args.task_id)
+    result = store.get_task(args.task_id)["result"] or {}
+    rows = [f"{r['task_id']}  {r['status']}  attempt {r['attempt']}", f"title: {r['title']}",
+            f"error: {r['error'] or '-'}", f"summary: {result.get('summary', '-')}", ""]
+    for f in r["findings"]:
+        rows += [f"finding {f['number']} [{f['state']}] {f['text']}",
+                 f"  evidence: {', '.join(map(str, f['evidence'])) or 'none'}"]
+    for e in r["evidence"]:
+        d = e["document"]
+        origin = (f"{d['original_name']}, {d['locator']} ({d['id']}, SHA-256 {d['sha256'][:12]})" if d
+                  else e["source_task_id"] or e["source"])
+        rows += [f"evidence {e['number']} [{e['state']}] {e['source_type']}: {origin}", f"  claim: {e['claim']}",
+                 f"  quote: {e['quote'] or '-'}", *([f"  problem: {e['problem']}"] if e["problem"] else []),
+                 *(f"  warning: {w}" for w in (d["warnings"] if d else []))]
+    for row in rows:  # a line break in an answer must not add a line that looks like the ones above
+        print(_plain(row).replace("\n", " "))
+    if r["status"] != "ESCALATED" or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return  # only a person in Terminal decides
+    print("\nType accept (use it as it is; the states above stay), retry (a new paid DeepSeek call with the same"
+          " request)\nor cancel (reject it). Anything else changes nothing.")
+    typed = input("> ").strip().lower()
+    if typed not in quality.DECISIONS:
+        raise ValueError("no decision. Nothing changed.")
+    print(quality.decide(store, args.task_id, typed)["status"])
+
+
 def cmd_usage(cfg, args):
     store = _store(cfg)
     _table(store.usage_summary(args.project),
@@ -260,6 +291,10 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("approve", help="read the exact text of one document preview (PRV-...), then approve or decline")
     s.add_argument("preview_id")
     s.set_defaults(fn=cmd_approve)
+
+    s = sub.add_parser("review", help="list the results that the quality gate holds, or show one task and decide")
+    s.add_argument("task_id", nargs="?")
+    s.set_defaults(fn=cmd_review)
 
     s = sub.add_parser("cancel", help="cancel a plan's tasks that have not started")
     s.add_argument("plan_id")

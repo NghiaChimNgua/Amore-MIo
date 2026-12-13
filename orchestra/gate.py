@@ -44,25 +44,38 @@ def limits(cfg: Config) -> tuple[float, float]:
 
 # --- the exact request -----------------------------------------------------------
 
-def _in_part(locator: str, part: str) -> bool:
+def in_part(locator: str, part: str) -> bool:
     return (locator == part or locator.startswith(part + "/")
             or locator.startswith("sheet:") and locator.rpartition("!")[0] == part)
 
 
-def _line(unit: dict) -> str:
-    text = unit["content"]
+def unit_text(unit: dict) -> str:
     if unit["unit_type"] == "ocr_region":
-        text = json.loads(text)["text"] or ""  # the position is in the locator; the box would only add cost
-    return " ".join([f"[{unit['locator']}] {text}", *(f"[warning: {w}]" for w in unit["warnings"])])
+        return json.loads(unit["content"])["text"] or ""  # the position is in the locator; the box would only add cost
+    return unit["content"]
+
+
+def _line(unit: dict) -> str:
+    return " ".join([f"[{unit['locator']}] {unit_text(unit)}", *(f"[warning: {w}]" for w in unit["warnings"])])
+
+
+def _selected(doc: dict, parts: list[str]) -> list[dict]:
+    return [u for u in doc["units"] if not parts or any(in_part(u["locator"], s) for s in parts)]
+
+
+def sent_units(store: Store, preview_id: str) -> list[dict]:
+    """The document units that a request contains, for the check of its answer (quality.py)."""
+    p = get(store, preview_id)
+    return _selected(documents.get_document(store, p["document_id"]), json.loads(p["parts"]))
 
 
 def _request(cfg: Config, store: Store, p: dict) -> dict:
     """What this preview would send right now, built from the stored document and the current configuration."""
     doc = documents.get_document(store, p["document_id"])
     parts = json.loads(p["parts"])
-    if missing := [s for s in parts if not any(_in_part(u["locator"], s) for u in doc["units"])]:
+    if missing := [s for s in parts if not any(in_part(u["locator"], s) for u in doc["units"])]:
         raise GateError(f"The document has no part named {', '.join(missing)}. Examples: page:3, sheet:Name, slide:2.")
-    units = [u for u in doc["units"] if not parts or any(_in_part(u["locator"], s) for s in parts)]
+    units = _selected(doc, parts)
     if not units:
         raise GateError("The document has no extracted text to send.")
     text = "\n".join([f"Document {doc['id']}, SHA-256 {doc['sha256']}, file name: {doc['original_name']}",

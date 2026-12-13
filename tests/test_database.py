@@ -24,6 +24,7 @@ def test_task_happy_path(store, project):
     assert t["status"] == "PENDING" and t["attempts"] == 0
     store.transition(t["id"], "ASSIGNED", assigned_to="deepseek:x")
     store.transition(t["id"], "RUNNING")
+    store.transition(t["id"], "REVIEW", result={"summary": "ok"})
     done = store.transition(t["id"], "COMPLETED", result={"summary": "ok"})
     assert done["status"] == "COMPLETED"
     assert done["attempts"] == 1 and done["assigned_to"] == "deepseek:x"
@@ -36,6 +37,11 @@ def test_completed_needs_result_and_is_final(store, project):
         store.transition(t["id"], "COMPLETED", result={"a": 1})  # PENDING -> COMPLETED skips execution
     store.transition(t["id"], "ASSIGNED")
     store.transition(t["id"], "RUNNING")
+    with pytest.raises(InvalidTransition, match="not allowed"):
+        store.transition(t["id"], "COMPLETED", result={"a": 1})  # RUNNING -> COMPLETED skips the quality gate
+    with pytest.raises(InvalidTransition, match="without a result"):
+        store.transition(t["id"], "REVIEW")
+    store.transition(t["id"], "REVIEW", result={})
     with pytest.raises(InvalidTransition, match="without a result"):
         store.transition(t["id"], "COMPLETED")
     store.transition(t["id"], "COMPLETED", result={})

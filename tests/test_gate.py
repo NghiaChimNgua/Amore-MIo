@@ -30,7 +30,8 @@ UNITS = [
     ("cell", "sheet:Q1!B2", '{"value": 5}', "[]"),
     ("cell", "sheet:Q1!x!B2", '{"value": 6}', "[]"),
 ]
-ANSWER = {"status": "completed", "summary": f"Quotes {CANARY}", "findings": [], "evidence": [], "methodology": [],
+ANSWER = {"status": "completed", "summary": f"Quotes {CANARY}", "findings": ["f"], "methodology": [],
+          "evidence": [{"supports": [1], "claim": "c", "source": "model knowledge", "location": "", "quote": ""}],
           "assumptions": [], "limitations": [], "risk_signals": [], "confidence": 0.5, "recommended_next_steps": []}
 
 

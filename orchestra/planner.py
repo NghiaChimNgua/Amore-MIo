@@ -84,6 +84,8 @@ def view(plan: dict, results: bool = True) -> dict:
         item = {k: t[k] for k in ("task_key", "id", "title", "status", "attempts", "error", "depends_on")}
         if results and t["result"] is not None:
             item["result"] = t["result"]
+            if t["finding_states"]:
+                item["finding_states"] = t["finding_states"]
         tasks.append(item)
     return {"plan_id": plan["id"], "project_id": plan["project_id"], "goal": plan["goal"],
             "settled": not any(t["status"] in ACTIVE for t in plan["tasks"]),
@@ -110,6 +112,6 @@ def cancel(store: Store, plan_id: str, actor: str = "conductor") -> dict:
                 cancelled.append(t["id"])
             except InvalidTransition:  # a worker claimed it a moment ago
                 running.append(t["id"])
-        elif t["status"] in ("ASSIGNED", "RUNNING"):
+        elif t["status"] in ("ASSIGNED", "RUNNING", "REVIEW"):
             running.append(t["id"])
     return {"plan_id": plan_id, "cancelled": cancelled, "still_running": running}

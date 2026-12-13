@@ -8,7 +8,8 @@ from orchestra.database import Store
 from orchestra.integrations.base import LLMResult, ModeError
 
 VALID = {
-    "status": "completed", "summary": "workers found X", "findings": ["X"], "evidence": [], "methodology": [],
+    "status": "completed", "summary": "workers found X", "findings": ["X"], "methodology": [],
+    "evidence": [{"supports": [1], "claim": "c", "source": "model knowledge", "location": "", "quote": ""}],
     "assumptions": [], "limitations": [], "risk_signals": [], "confidence": 0.7, "recommended_next_steps": [],
 }
 
@@ -42,6 +43,6 @@ def test_plan_run_synthesise(root, monkeypatch):
     out = conductor.run(cfg, store, project["id"], "Assess X")
     assert out["status_counts"] == {"COMPLETED": 2}
     assert [(p, schema) for p, schema, _ in claude_calls] == [("plan", True), ("synthesis", False)]
-    assert "workers found X" in claude_calls[1][2]
+    assert "workers found X" in claude_calls[1][2] and '"unverified"' in claude_calls[1][2]
     assert open(out["report_path"]).read().startswith("# Report")
     assert store.get_plan(out["plan_id"])["synthesis"].startswith("# Report")
