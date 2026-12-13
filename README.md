@@ -2,7 +2,7 @@
 
 A personal multi-agent research runtime for macOS. Claude Opus conducts. DeepSeek workers execute delegated tasks. A local Python runtime keeps every project, task, result, token count and cost in SQLite, independent of any chat history.
 
-**Status: Phases 1–2 (core infrastructure, agent orchestration) and Phase 3.1 (local document import and extraction, awaiting review).** Working today: persistent storage, both provider adapters, the Claude Desktop MCP server, mode switching, Keychain secrets, health checks, plans with task dependencies, a parallel worker pool with retry and crash recovery, the api-mode conductor, the CLI, local import and text extraction for PDF, DOCX, XLSX and PPTX, and 127 offline tests. Not built yet: the rest of Phase 3 (approval and cost gates for sending document content, OCR, complex tables and charts) and Phases 4–7 (evidence registry, quality gate, cost tuning, dashboard, benchmarks).
+**Status: Phases 1–2 (core infrastructure, agent orchestration), Phase 3.1 (local document import and extraction) and Phase 3.2 (local OCR, awaiting review).** Working today: persistent storage, both provider adapters, the Claude Desktop MCP server, mode switching, Keychain secrets, health checks, plans with task dependencies, a parallel worker pool with retry and crash recovery, the api-mode conductor, the CLI, local import and text extraction for PDF, DOCX, XLSX and PPTX, local OCR for scanned PDF pages, JPEG and PNG, and 156 offline tests. Not built yet: the rest of Phase 3 (approval and cost gates for sending document content, complex tables and charts) and Phases 4–7 (evidence registry, quality gate, cost tuning, dashboard, benchmarks).
 
 ## Requirements
 
@@ -69,7 +69,7 @@ MCP tools:
 | `delegate_task` | One task: queues it and waits up to 40 s for the result |
 | `cancel_plan` | Cancels tasks that have not started |
 | `get_task` | Full record of one task |
-| `import_document` | Imports one PDF, DOCX, XLSX or PPTX from the inbox, by filename; returns file facts, never the text |
+| `import_document` | Imports one PDF, DOCX, XLSX, PPTX, JPEG or PNG from the inbox, by filename; returns file facts, never the text |
 | `list_documents` | File facts and parser warnings for a project's documents; never the text |
 
 Waits stop at 40 s so that tools return within 45 s, below the usual MCP client timeout; for longer work Claude calls `get_plan` again. The server has no shell or delete tools, and reads files only from the document inbox. Workers have no web or file access either: Claude must pass the source material a task needs as `context`.
@@ -115,7 +115,7 @@ Task statuses: `PENDING, ASSIGNED, RUNNING, REVIEW, COMPLETED, BLOCKED, FAILED, 
 
 ## Import documents (local only)
 
-1. Put a PDF, DOCX, XLSX or PPTX in `storage/documents/inbox/`.
+1. Put a PDF, DOCX, XLSX, PPTX, JPEG or PNG in `storage/documents/inbox/`.
 2. In Claude Desktop, ask: *"Import report.pdf into project PRJ-xxxxxxxx."*
 
 Local parsers extract the text with its source location (page, paragraph or table, sheet and cell, slide and shape) into SQLite. Nothing is sent to Claude, DeepSeek or any other service, and no MCP tool returns the text. The inbox file stays where it is; a copy named by its SHA-256 goes to `storage/documents/originals/`.
@@ -123,7 +123,13 @@ Local parsers extract the text with its source location (page, paragraph or tabl
 - Spreadsheet formulas and the values Excel stored for them are kept separately. Nothing is calculated.
 - Importing the same content twice into one project returns the first record.
 - Encrypted, malformed, oversized and unsupported files are refused and leave no record. Limits are in `config/settings.yaml`.
-- Parts that are not read (for example headers, pictures or scanned pages) are listed as warnings. OCR is not implemented.
+- Parts that are not read (for example headers, or pictures in Office files) are listed as warnings.
+
+**OCR.** Images, and PDF pages without digital text, are read by Apple Vision on this Mac, in Vietnamese and English. Each text region is stored with its position and a confidence from 0 to 1.
+
+- Check numbers and names against the original. OCR can be wrong even at confidence 1.0. Low-confidence, very small and unreadable text carries a warning.
+- **Pictures on a PDF page that also has digital text are not read.** The import warns how many such pages there are.
+- Split scans of more than about 60 pages: extraction stops after 30 s and refuses the file.
 
 See `PHASE3_PLAN.md` for what is built and what remains.
 
@@ -159,7 +165,7 @@ Back up by copying `storage/` while no `orchestra` process is writing.
 ## Tests
 
 ```bash
-uv run pytest                 # 127 offline tests, no network, no cost
+uv run pytest                 # 156 offline tests, no network, no cost
 uv run pytest -m live         # real DeepSeek and Claude calls (a few cents); needs keys
 ```
 
@@ -178,6 +184,9 @@ orchestra/
   planner.py             plan validation (dependency graph), submit, wait, cancel
   orchestrator.py        worker pool: parallel runs, blocking, crash recovery
   conductor.py           api mode: Claude plans, workers run, Claude synthesises
+  documents.py           document import: inbox, duplicates, storage
+  extraction.py          local parsers, run in a child process
+  ocr.py                 local OCR with Apple Vision
   agents/deepseek_worker.py      one worker: prompt, structured output, retry policy
   integrations/base.py           result type, cost estimate, call ledger
   integrations/claude_api.py     Anthropic API adapter (api mode only)

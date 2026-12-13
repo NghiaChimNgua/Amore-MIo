@@ -115,8 +115,8 @@ def ingest(cfg: Config, store: Store, project_id: str, filename: str, actor: str
                        str(original.relative_to(cfg.data_dir)), json.dumps(result["metadata"]),
                        json.dumps(result["warnings"])))
             c.executemany("INSERT INTO document_units (document_id, unit_type, locator, content, extraction_method,"
-                          " warnings) VALUES (?,?,?,?,?,?)",
-                          [(doc_id, u["unit_type"], u["locator"], u["content"], u["method"],
+                          " confidence, warnings) VALUES (?,?,?,?,?,?,?)",
+                          [(doc_id, u["unit_type"], u["locator"], u["content"], u["method"], u["confidence"],
                             json.dumps(u["warnings"])) for u in result["units"]])
             store.audit(actor, "document.ingest", doc_id,
                         {"project": project_id, "sha256": digest, "units": len(result["units"])}, conn=c)

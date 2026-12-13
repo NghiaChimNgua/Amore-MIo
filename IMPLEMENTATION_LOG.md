@@ -176,3 +176,49 @@ Every test ran with `ORCHESTRA_ROOT` set outside the project, so none could open
 ### Note for deployment
 
 The next start of the MCP server or any `orchestra` command in this folder migrates the production database to v4. Back it up and finish the review first.
+
+## 2026-12-13 — Phase 3.2: local OCR
+
+Awaiting review. No schema change: migration 4 is deployed and its tables already hold confidence, warnings and metadata.
+
+### Built
+
+- `orchestra/ocr.py`: Apple Vision text recognition through pyobjc, on this Mac only. It draws PDF pages with Quartz at 300 dpi and returns text, confidence and bounding box per region.
+- `orchestra/extraction.py`: JPEG and PNG support; PDF pages without digital text go to OCR; warnings for uncertain regions, unreadable pages and unread pictures.
+- `orchestra/documents.py`: stores the confidence of each unit. Import rules, limits, duplicate detection and MCP responses are unchanged.
+- Dependencies: pyobjc-framework-Vision and pyobjc-framework-Quartz 13.1 (new), Pillow 13.0.0 (already installed through python-pptx, now declared).
+
+### Decisions
+
+- Apple Vision instead of Tesseract: nothing to install, and it supports Vietnamese (`vi-VT`) on this macOS.
+- Language correction is off. On the same 120 lines it made 12 errors at 33 px against 6 without it, and it replaces words.
+- Pillow decodes each image before OCR, because Apple's decoder accepts truncated files and returns a partly grey picture.
+- Vision reports only 0.3, 0.5 or 1.0. Below 0.6 a region is marked. Text under 14 px is marked as well, because at that size Vision misread digits at confidence 1.0. For scans in a PDF, the height counts in the scan's own pixels.
+- Scans are read one page at a time: four threads gave no useful gain.
+
+### Checks (commands and results)
+
+Every test ran with `ORCHESTRA_ROOT` set outside the project. No development command opened the production database, and its file hash was the same before and after.
+
+- `uv run pytest -q -p no:cacheprovider tests/test_documents.py tests/test_ocr.py`: 74 passed (29 new).
+- `uv run pytest -q -p no:cacheprovider`: 156 passed, 2 deselected (live tests).
+- `uv lock --check`: lock file up to date.
+- OCR under `sandbox-exec` with `(deny network*)` and an empty environment: correct Vietnamese text. This is also a test.
+- Synthetic lines with wrong digits, of 120 per font size: 61 at 8 px, 37 at 9 px, 9 at 10 px, 0 at 11, 12, 14, 16 and 33 px. Lines with any error: 29 at 12 px, 20 at 14 px, 11 at 16 px, 6 at 33 px.
+- Dense synthetic A4 scans: 1 page 0.7 s, 20 pages 7.7 s, 60 pages 25.4 s (peak 891 MB). Through the real MCP server in an isolated root: 60 pages in 22.9 s, 0 provider calls.
+- PDF with one 60,000 × 60,000 pixel picture: 27.0 s, peak 263 MB; the 30 s limit is what stops larger ones.
+- The same 60 system files named `.pdf` as in 3.1, network denied: 55 read, 976 pages, 12 of them sent to OCR; the same 5 refused.
+- `sandbox-exec -f isolated.sb .venv/bin/python tests/acceptance/run_phase2_mcp.py`: 24 PASS, 0 FAIL; 11 tools listed, capped wait 40.04 s. The macOS sandbox denied all access to `storage/` and all outside connections, checked before the run. The script uses its own root under `acceptance/phase2/roots/` and a simulated provider; its last part simulates a server restart there. This also tests the tool-count edit made in 3.1. The tracked `evidence/mcp.json` was kept as it was.
+- Not run: live provider tests, live recovery tests, and the scenario harness `run_phase2_scenarios.py`.
+
+### Live smoke import (2026-12-13, metadata only)
+
+After Claude Desktop restarted, the owner asked for one PNG to be imported into the production project through `import_document`.
+
+- Document `DOC-a98b46b4`: 196 OCR regions stored, **33 of them flagged for review** (low confidence, very small or unreadable text).
+- No import error. No task was delegated and no document text was returned or read.
+- This shows that the live path works. It does not measure accuracy: the recognised text has not been compared with the original.
+
+### Note for deployment
+
+The running MCP server starts `extraction.py` from this folder for each import, but keeps the old `documents.py` in memory. Until Claude Desktop restarts, it refuses images and would store scanned PDF pages without their confidence. The restart does not change the schema. Claude Desktop was restarted at 11:28 local time, before the smoke import.

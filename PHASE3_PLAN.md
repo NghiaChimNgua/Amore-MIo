@@ -4,9 +4,9 @@
 
 | Part | State |
 |---|---|
-| 3.1 Local intake and digital text extraction | **Built and tested, awaiting review.** Not yet used on the production database |
+| 3.1 Local intake and digital text extraction | Built, committed (`4505496`) and in use: production is at schema v4 |
 | 3.0 Data and cost gates | Not started. Required before any document content may reach a model provider or Claude Desktop |
-| 3.2 Scanned documents and images (OCR) | Not started |
+| 3.2 Scanned documents and images (OCR) | **Built and tested on synthetic files, awaiting review.** One live smoke import worked; 33 of its 196 regions need review |
 | 3.3 Complex tables, charts and analysis handoff | Not started; blocked by 3.0 |
 
 ## Goal
@@ -63,7 +63,7 @@ Known limits (reported as document warnings where the parser can detect them):
 - [ ] Not extracted from XLSX: comments, charts, drawings, pictures.
 - [ ] Not extracted from PPTX: chart values, SmartArt, pictures, comments. Charts give type and title only.
 - [ ] PDF tables come out as page text without cell structure. PDFs that break the file format are refused, not repaired.
-- [ ] A document already imported is not extracted again when the parsers improve or OCR arrives.
+- [ ] A document already imported is not extracted again when the parsers improve. A scanned PDF imported before 3.2 keeps its empty pages.
 - [ ] Extraction quality has not been measured on real business documents.
 - [ ] Extracted text sits unencrypted in `storage/orchestra.db`, which other accounts on this Mac can read (Phase 2 risk S6).
 - [ ] Killing the server during an import can leave a hidden temporary copy in `originals/`, without a database record.
@@ -76,7 +76,29 @@ Original scope:
 - Store normalized units with stable source locators so later tasks can cite the exact source.
 - MCP may import from the controlled inbox and list metadata. Extracted contents stay local until a separate approval and budget gate permits a specific transmission.
 
-### 3.2 — Scanned documents and images
+### 3.2 — Scanned documents and images (built, awaiting review)
+
+Done:
+
+- [x] OCR with Apple Vision (`orchestra/ocr.py`), on this Mac only. It runs in the same child process as the parsers and was tested with all network access denied.
+- [x] JPEG and PNG files, and PDF pages without digital text. Pages with digital text keep the 3.1 path.
+- [x] Vietnamese and English (`vi-VT`, `en-US`). Engine, request revision, macOS version and languages are stored in the document's `metadata.ocr`. A language the Mac does not support is reported.
+- [x] One `ocr_region` unit per text region: locator `page:3/region:5` or `image:1/region:5`; content `{"text", "bounding_box"}`; confidence from 0 to 1; method `apple-vision`. The document row holds the SHA-256.
+- [x] Bounding boxes are `x, y, width, height` as fractions of the upright page or image, measured from its lower-left corner. PDF rotation and cropping and the EXIF orientation of photos are applied first.
+- [x] Warnings on regions with confidence below 0.6, on text less than 14 pixels high, and on text that was detected but not readable (stored as `null`). Pages without readable text are marked. Vision's language correction is off, so it does not swap in likelier words.
+- [x] Damaged, mislabelled and oversized images are refused. The 250 MiB expansion limit also applies to one decoded image; a PDF page is drawn at 300 dpi, or less if that would exceed the limit.
+- [x] No schema change: the v4 tables already had `confidence`, `warnings` and `metadata`.
+
+Known limits:
+
+- [ ] **Pictures on a page that has any digital text are not read.** A scan with a stamped page number counts as such a page. The document warning gives the number of these pages. Only pictures placed directly on the page are detected.
+- [ ] Pictures inside DOCX, XLSX and PPTX files are not read (reported as warnings).
+- [ ] **High confidence does not mean correct.** On 120 synthetic lines per size, Vision got every digit right from 11 px text upwards, but 5% of lines at 33 px and 24% at 12 px had another error, mostly extra spaces inside long numbers and missing accents, nearly all reported at confidence 1.0.
+- [ ] The 30 s limit allows about 60 dense scanned pages. Longer scans are refused with advice to split them; 3.1 imported them with empty pages.
+- [ ] Regions are in the order Vision returns them. Columns, tables and reading order are not reconstructed.
+- [ ] Handwriting, stamps and real scans have not been measured. Only the first picture of a multi-picture file is read.
+
+Original scope:
 
 - Add local OCR for scanned PDFs and JPEG/PNG using Apple Vision where suitable.
 - Retain page/region coordinates, recognized text, confidence and warnings.

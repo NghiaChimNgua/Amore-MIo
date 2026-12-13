@@ -1,4 +1,4 @@
-"""Text extraction for one PDF or Office file, run in its own process.
+"""Text extraction for one PDF, Office or image file, run in its own process.
 
 documents.py starts this module as a child process, so a parser that hangs, crashes or prints
 cannot block the MCP server or corrupt its stdio stream. There is no provider client, network
@@ -27,11 +27,16 @@ MEDIA_TYPES = {
     ".docx": _OOXML + "wordprocessingml.document",
     ".xlsx": _OOXML + "spreadsheetml.sheet",
     ".pptx": _OOXML + "presentationml.presentation",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
 }
 # The output is bounded too: a small workbook can repeat one long shared string in every cell.
 MAX_UNITS = 200_000
 MAX_CHARS = 20_000_000
 MAX_EXCEL_ROWS = 1_048_576
+LOW_CONFIDENCE = 0.6  # Vision reports 0.3, 0.5 or 1.0
+SMALL_TEXT_PX = 14  # below this, Vision misread digits in our tests while reporting confidence 1.0
 
 _OLE_MAGIC = bytes.fromhex("d0cf11e0a1b11ae1")  # container of encrypted and of pre-2007 Office files
 _DOCTYPES = [("<!DOCTYPE").encode(enc) for enc in ("utf-8", "utf-16-le", "utf-16-be")]
@@ -57,6 +62,7 @@ class Unit:
     content: str
     method: str
     warnings: tuple[str, ...] = ()
+    confidence: float | None = None  # OCR only; digital text has none
 
 
 def _dumps(value) -> str:
@@ -94,25 +100,97 @@ def _check_office(path: Path, suffix: str, max_expanded: int, doc: dict) -> None
             doc["warnings"].append(f"The file contains {label}, which were not extracted.")
 
 
-def _pdf(path: Path, doc: dict) -> Iterator[Unit]:
+def _ocr_units(regions: list[tuple], source: str, doc: dict) -> Iterator[Unit]:
+    from orchestra import ocr
+    record = doc["metadata"].setdefault("ocr", ocr.engine() | {"sources": [], "regions": 0, "uncertain_regions": 0})
+    record["sources"].append(source)
+    for n, (text, confidence, box, height) in enumerate(regions, 1):
+        notes = []
+        if not text:
+            notes.append("Text was detected but could not be read.")
+        elif confidence < LOW_CONFIDENCE:
+            notes.append("Low OCR confidence; check this text against the original.")
+        if height < SMALL_TEXT_PX:
+            notes.append("Very small text; check it against the original even if confidence is high.")
+        record["regions"] += 1
+        record["uncertain_regions"] += bool(notes)
+        yield Unit("ocr_region", f"{source}/region:{n}", _dumps({"text": text, "bounding_box": box}), ocr.METHOD,
+                   tuple(notes), confidence)
+
+
+def _ocr_warnings(doc: dict) -> None:
+    from orchestra import ocr
+    if record := doc["metadata"].get("ocr"):
+        if record["regions"]:
+            doc["warnings"].append(f"{record['regions']} text regions were read by OCR, {record['uncertain_regions']} of"
+                                   " them uncertain. OCR can be wrong even at high confidence; check the original.")
+        if missing := set(ocr.LANGUAGES) - set(record["languages"]):
+            doc["warnings"].append(f"This Mac's OCR does not support: {', '.join(sorted(missing))}.")
+
+
+def _picture_px(page) -> int:
+    """Longest side, in pixels, of the pictures placed directly on the page; 0 if there are none."""
+    def entry(parent, key):  # a broken reference resolves to a null object
+        value = parent[key] if key in parent else None
+        return value if isinstance(value, dict) else {}
+    objects = entry(entry(page, "/Resources"), "/XObject")
+    pictures = [p for p in (entry(objects, name) for name in objects) if p.get("/Subtype") == "/Image"]
+    return max((int(p[side]) for p in pictures for side in ("/Width", "/Height") if side in p), default=0)
+
+
+def _pdf(path: Path, doc: dict, limit: int) -> Iterator[Unit]:
     from pypdf import PdfReader
     reader = PdfReader(path, strict=True)
     if reader.is_encrypted:
         raise DocumentError("The PDF is encrypted. Import an unlocked copy.")
     doc["metadata"] = {"page_count": len(reader.pages),
                        "properties": {k.lstrip("/"): str(v) for k, v in (reader.metadata or {}).items()}}
-    empty = 0
+    unread = pictures = 0
+    scan = None
     for number, page in enumerate(reader.pages, 1):
         text = page.extract_text() or ""
-        blank = not text.strip()
-        empty += blank
-        yield Unit("page_text", f"page:{number}", text, "pypdf",
-                   ("No digital text found; OCR is not implemented.",) if blank else ())
-    if empty:
-        doc["warnings"].append(f"No digital text on {empty} of {number} pages; OCR is not implemented.")
+        if text.strip():
+            pictures += _picture_px(page) > 0
+            yield Unit("page_text", f"page:{number}", text, "pypdf")
+            continue
+        from orchestra import ocr  # loads Apple frameworks, so only when a page needs it
+        scan = scan or ocr.open_pdf(path)
+        regions = ocr.read_page(scan, number, limit, _picture_px(page))
+        unread += not regions
+        yield Unit("page_text", f"page:{number}", text, "pypdf", (
+            "No digital text; see the OCR regions of this page." if regions
+            else "No digital text, and OCR found no readable text (blank or unreadable page).",))
+        yield from _ocr_units(regions, f"page:{number}", doc)
+    if unread:
+        doc["warnings"].append(f"No readable text on {unread} of {number} pages (blank or unreadable).")
+    if pictures:
+        doc["warnings"].append(f"{pictures} of {number} pages contain digital text and pictures; text inside those pictures"
+                               " was not read.")
+    _ocr_warnings(doc)
 
 
-def _docx(path: Path, doc: dict) -> Iterator[Unit]:
+def _image(path: Path, doc: dict, limit: int) -> Iterator[Unit]:
+    from PIL import Image, UnidentifiedImageError
+
+    from orchestra import ocr
+    Image.MAX_IMAGE_PIXELS = None  # the limit below applies instead
+    try:
+        image = Image.open(path, formats=[MEDIA_TYPES[path.suffix].removeprefix("image/").upper()])
+    except UnidentifiedImageError:
+        raise DocumentError(f"The content is not a readable {path.suffix} image. Check the file extension.") from None
+    with image:
+        width, height = image.size
+        if width * height * 4 > limit:
+            raise DocumentError(f"The image expands beyond the {limit // 2**20} MiB limit.")
+        image.load()  # refuses damaged files; Apple's decoder would return a partly grey picture
+        orientation = image.getexif().get(0x0112, 1)
+    doc["metadata"]["image"] = {"width": width, "height": height, "exif_orientation": orientation}
+    regions = ocr.read_image(path, width, height, orientation if orientation in range(1, 9) else 1)
+    yield from _ocr_units(regions, "image:1", doc)
+    _ocr_warnings(doc)
+
+
+def _docx(path: Path, doc: dict, limit: int) -> Iterator[Unit]:
     from docx import Document
     from docx.table import Table
     document = Document(str(path))
@@ -147,7 +225,7 @@ def _plain(value):
     return str(value) if isinstance(value, dt.timedelta) else value
 
 
-def _xlsx(path: Path, doc: dict) -> Iterator[Unit]:
+def _xlsx(path: Path, doc: dict, limit: int) -> Iterator[Unit]:
     from openpyxl import load_workbook
     # openpyxl returns either formulas or the values Excel stored, so the file is read twice in step.
     formulas = load_workbook(path, read_only=True, keep_links=False)
@@ -208,7 +286,7 @@ def _chart(chart) -> dict:
     return {"chart_type": kind, "title": chart.chart_title.text_frame.text if titled else None}
 
 
-def _pptx(path: Path, doc: dict) -> Iterator[Unit]:
+def _pptx(path: Path, doc: dict, limit: int) -> Iterator[Unit]:
     from pptx import Presentation
     slides = Presentation(str(path)).slides
     doc["metadata"]["slide_count"] = len(slides)
@@ -228,7 +306,8 @@ def _pptx(path: Path, doc: dict) -> Iterator[Unit]:
                 yield Unit("text", f"slide:{number}/notes", notes.text, "python-pptx")
 
 
-_EXTRACTORS = {".pdf": _pdf, ".docx": _docx, ".xlsx": _xlsx, ".pptx": _pptx}
+_EXTRACTORS = {".pdf": _pdf, ".docx": _docx, ".xlsx": _xlsx, ".pptx": _pptx,
+               ".jpg": _image, ".jpeg": _image, ".png": _image}
 
 
 def extract(path: Path, suffix: str, max_expanded: int) -> dict:
@@ -236,9 +315,9 @@ def extract(path: Path, suffix: str, max_expanded: int) -> dict:
     doc = {"units": [], "metadata": {}, "warnings": []}
     chars = 0
     try:
-        if suffix != ".pdf":
+        if suffix in _UNREAD_PARTS:
             _check_office(path, suffix, max_expanded, doc)
-        for unit in _EXTRACTORS[suffix](path, doc):
+        for unit in _EXTRACTORS[suffix](path, doc, max_expanded):
             chars += len(unit.content)
             if len(doc["units"]) >= MAX_UNITS or chars > MAX_CHARS:
                 raise DocumentError(f"The file holds more than {MAX_UNITS:,} cells or text blocks,"

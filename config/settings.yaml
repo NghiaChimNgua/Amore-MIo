@@ -22,7 +22,7 @@ max_tasks_per_plan: 12
 
 # Document import (local only). Larger files are refused.
 document_max_file_mb: 50
-document_max_expanded_mb: 250   # total uncompressed size of one DOCX, XLSX or PPTX
+document_max_expanded_mb: 250   # uncompressed size of one DOCX, XLSX or PPTX, or of one decoded image
 
 # `orchestra health` fails below this much free SSD space.
 min_free_disk_gb: 20

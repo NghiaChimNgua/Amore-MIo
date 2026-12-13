@@ -147,9 +147,9 @@ def get_task(task_id: str) -> dict:
 
 @server.tool(structured_output=False)
 def import_document(project_id: str, filename: str) -> dict:
-    """Import and locally extract a PDF/DOCX/XLSX/PPTX file from storage/documents/inbox.
+    """Import and locally extract a PDF/DOCX/XLSX/PPTX/JPEG/PNG file from storage/documents/inbox.
 
-    Pass only the filename, never a filesystem path. This tool runs local parsers only;
+    Pass only the filename, never a filesystem path. This tool runs local parsers and local OCR only;
     it does not send file contents to Claude, DeepSeek, or any other provider.
     """
     try:

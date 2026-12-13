@@ -110,8 +110,8 @@ def test_pdf_pages_metadata_and_original(cfg, store, project, load):
     doc = load("report.PDF", data)
     assert [u["locator"] for u in doc["units"]] == ["page:1", "page:2", "page:3"]
     assert doc["units"][0]["content"].strip() == "First page" and doc["units"][1]["content"] == ""
-    assert "OCR is not implemented" in doc["units"][1]["warnings"][0]
-    assert doc["warnings"] == ["No digital text on 1 of 3 pages; OCR is not implemented."]
+    assert "OCR found no readable text" in doc["units"][1]["warnings"][0]
+    assert doc["warnings"] == ["No readable text on 1 of 3 pages (blank or unreadable)."]
     assert doc["metadata"]["page_count"] == 3 and doc["metadata"]["properties"]["Title"] == "Annual"
     assert (doc["media_type"], doc["byte_size"]) == ("application/pdf", len(data))
     assert (cfg.data_dir / doc["local_path"]).read_bytes() == data  # stored copy
@@ -382,7 +382,7 @@ def test_slow_or_crashed_parser_is_stopped(cfg, store, project, drop, monkeypatc
 
 def test_database_failure_rolls_everything_back(cfg, store, project, drop, monkeypatch):
     drop("a.pdf", pdf("x"))
-    unit = {"unit_type": "t", "locator": "same", "content": "c", "method": "m", "warnings": []}
+    unit = {"unit_type": "t", "locator": "same", "content": "c", "method": "m", "confidence": None, "warnings": []}
     monkeypatch.setattr(documents, "_extract", lambda *a: {"units": [unit, unit], "metadata": {}, "warnings": []})
     with pytest.raises(sqlite3.IntegrityError):  # the document row was already inserted at this point
         documents.ingest(cfg, store, project["id"], "a.pdf")
