@@ -644,3 +644,9 @@ Everything ran in a separate copy of the repository with made-up data. No provid
 - `.venv/bin/python -B -m pytest -v -p no:cacheprovider -o faulthandler_timeout=120`, the whole offline suite, once, with a limit of 10 minutes: 574 passed, 0 failed, 2 deselected (live tests), in 155 seconds. Only documentation changed after this run.
 - The code of `36ca080` wrote a temporary database at schema 7, and the new code read it: every row of the registry was identical, and a quote of a finding that the old code had recorded as `sourced` did not pass on.
 - Not run: live, acceptance, recovery, mutation and stress tests, and document imports outside the test suite.
+
+### Deployed
+
+- PR #11 merged into `main` as `f00b523`. The project folder is clean on `main` at the same commit.
+- Claude Desktop was restarted. `storage/orchestra.log` records the two MCP servers starting at 06:23:02 and 06:23:05 on 2026-12-14, after the project folder update.
+- No migration was needed; the change does not alter the schema. No task or provider call was used as a live smoke test. The new rule is covered by the offline suite above.
