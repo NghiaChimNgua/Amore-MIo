@@ -321,7 +321,7 @@ Done: Claude Desktop was restarted on 2026-12-13. The production database is at 
 
 ## 2026-12-13 — Phase 3.3: tables and charts (local)
 
-Committed as `f85b1e6`. The review found one problem, described at the end of this entry. No schema change, and no change to `gate.py`, `budget.py`, the settings or the MCP server. The owner asked for local extraction only, so sending a picture to a cloud vision model is not built.
+Reviewed and committed as `f85b1e6`, with the review fixes `0bcd73f` (one time budget for tables in scans) and `8f701e8` (its test), described at the end of this entry. No schema change, and no change to `gate.py`, `budget.py`, the settings or the MCP server. The owner asked for local extraction only, so sending a picture to a cloud vision model is not built.
 
 ### Built
 
