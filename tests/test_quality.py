@@ -154,14 +154,55 @@ def test_model_knowledge_passes_but_stays_labelled(store, run):
     assert task["status"] == "COMPLETED" and task["finding_states"] == ["unverified", "unverified"]
 
 
-def test_evidence_from_an_earlier_task_keeps_its_state(store, run):
+LOSS, PROFIT = "Route 4 lost 12,000 USD in May.", "Route 4 was profitable in May."
+
+
+def test_a_finding_of_an_earlier_task_is_no_source(store, run):
+    """The quote is genuine and the finding says the opposite. Nothing compares the two, so the finding must not pass on
+    as a source. It holds nothing either: the tasks after it still run."""
     tasks = run(
-        a=("Output was 45 t.", [], answer(["Output: 45 t", "Demand: 60 t"],
-                                         [ev(CONTEXT, "Output was 45 t."), ev(MODEL, supports=[2])])),
-        b=("", ["a"], answer(["From the context of a", "From the memory of a"], [
-            ev("result of earlier task a: a", "Output: 45 t"), ev("task a", "Demand: 60 t", supports=[2])])))
-    assert tasks["b"]["status"] == "COMPLETED" and tasks["b"]["finding_states"] == ["sourced", "unverified"]
-    assert [e["source_task_id"] for e in quality.registry(store, tasks["b"]["id"])["evidence"]] == [tasks["a"]["id"]] * 2
+        a=(LOSS, [], answer([PROFIT], [ev(CONTEXT, LOSS)])),
+        b=("", ["a"], answer(["No action is needed"], [ev("result of earlier task a: a", PROFIT)])),
+        c=("", ["b"], answer(["Keep route 4"], [ev("task b", PROFIT), ev("task b", "No action is needed")])))
+    assert [(t["status"], t["error"]) for t in tasks.values()] == [("COMPLETED", None)] * 3
+    assert states(store, tasks["a"]) == (["sourced"], ["sourced"])
+    assert states(store, tasks["b"]) == (["unverified"], ["unverified"])
+    assert states(store, tasks["c"]) == (["unverified"], ["unverified", "unverified"])
+    assert quality.registry(store, tasks["b"]["id"])["evidence"][0]["source_task_id"] == tasks["a"]["id"]
+
+
+def test_a_verified_quote_stays_sourced_through_later_tasks(store, run):
+    tasks = run(
+        a=(LOSS, [], answer([PROFIT, "Demand: 60 t"], [ev(CONTEXT, LOSS), ev(MODEL, supports=[2])])),
+        b=("", ["a"], answer(["A loss", "From the memory of a"], [
+            ev("task a", LOSS), ev("task a", "Demand: 60 t", supports=[2])])),
+        c=("", ["b"], answer(["Still a loss"], [ev("task b", "lost 12,000 USD")])))
+    assert states(store, tasks["b"]) == (["sourced", "unverified"], ["sourced", "unverified"])
+    assert states(store, tasks["c"]) == (["sourced"], ["sourced"])
+
+
+def test_a_quote_that_is_not_in_an_earlier_result_is_held(run):
+    tasks = run(a=(LOSS, [], answer([PROFIT], [ev(CONTEXT, LOSS)])), b=("", ["a"], answer(["f"], [ev("task a", "Route 5")])))
+    assert tasks["b"]["error"] == "held for the owner: evidence 1 has a quote that is not in its source"
+
+
+def test_records_from_before_phase_4_1_stay_readable_but_do_not_pass_on(store, run, capsys):
+    """Then a quote of an earlier finding was recorded as sourced. The record stays as it is, and is no proof now."""
+    tasks = run(
+        a=(LOSS, [], answer([PROFIT], [ev(CONTEXT, LOSS)])),
+        b=("", ["a"], answer(["No action is needed"], [ev("task a", PROFIT)])),
+        c=("", ["b"], answer(["Keep route 4"], [ev("task b", PROFIT)])))
+    b = tasks["b"]["id"]
+    with store.connect() as c:
+        for table in ("findings", "evidence"):
+            c.execute(f"UPDATE {table} SET state='sourced' WHERE task_id=?", (b,))
+    old = quality.registry(store, b)
+    assert states(store, tasks["b"]) == (["sourced"], ["sourced"])
+    assert (old["findings"][0]["text"], old["evidence"][0]["quote"]) == ("No action is needed", PROFIT)
+    assert store.get_plan(tasks["b"]["plan_id"])["tasks"][1]["finding_states"] == ["sourced"]
+    assert cli.main(["review", b]) == 0 and f"quote: {PROFIT}" in capsys.readouterr().out
+    findings, evidence, problems = quality.check(store, store.get_task(tasks["c"]["id"]))
+    assert (findings[0]["state"], evidence[0]["state"], problems) == ("unverified", "unverified", [])
 
 
 # --- what is held ----------------------------------------------------------------

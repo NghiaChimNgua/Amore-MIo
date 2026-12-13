@@ -2,7 +2,7 @@
 
 The earlier documents name Phase 4 in a few places but do not specify it. This file is the specification.
 
-**Status: built, reviewed, merged (pull request #2) and in use since 2026-12-13.** The production database is at schema v7. Tests use synthetic documents and a mock provider. One real DeepSeek answer, to an easy task on made-up text, has gone through the gate and was labelled correctly.
+**Status: built, reviewed, merged (pull request #2) and in use since 2026-12-13.** The production database is at schema v7. Tests use synthetic documents and a mock provider. One real DeepSeek answer, to an easy task on made-up text, has gone through the gate and was labelled correctly. Phase 4.1 changes one rule, for quotes from an earlier task; this file describes the new rule (`PHASE4.1_PLAN.md` gives the reasons).
 
 ## Goal
 
@@ -32,7 +32,7 @@ Sources a task can cite:
 | Source | Evidence is checked against |
 |---|---|
 | Document | The parts of the document that the approved request contained, and no others |
-| Earlier task | The result of a task named in `depends_on` |
+| Earlier task | The result of a task named in `depends_on`. Only the quotes that this task took from its own sources count as `sourced` |
 | Context | The `context` the conductor passed |
 | `model knowledge` | Nothing. It is allowed and stays labelled |
 
@@ -40,8 +40,8 @@ Evidence and findings have one of three states:
 
 | State | Evidence | Finding |
 |---|---|---|
-| `sourced` | The quote is in the named source, word for word | Has `sourced` evidence, and none that is `unsupported` |
-| `unverified` | `model knowledge`, or a quote from a part of an earlier result that is itself not `sourced` | Has only such evidence |
+| `sourced` | The quote is in the named source, word for word. From an earlier task: it is in one of that task's own `sourced` quotes | Has `sourced` evidence, and none that is `unsupported` |
+| `unverified` | `model knowledge`, or a quote of anything else in an earlier result: a finding, the summary, a claim, a quote that is itself not `sourced` | Has only such evidence |
 | `unsupported` | The source or part was not given to the task, the quote is missing, or it is not in the source | Has no evidence, or some that is `unsupported` |
 
 A quote matches when the text is the same after Unicode normalisation (NFC) and with any run of spaces and line breaks counted as one space. It must not cut a number or drop its minus sign: `234` does not match `1,234`, and `6%` does not match `-6%`.
@@ -81,6 +81,7 @@ A new attempt adds rows and keeps the earlier ones. Results from before migratio
 - [x] Evidence from a document leads to the exact unit, and through it to the file and its SHA-256.
 - [x] A part of the document that was not in the approved request cannot serve as evidence.
 - [x] Model knowledge does not become `sourced` by passing through another task.
+- [x] Neither does a finding (Phase 4.1). A quote that was checked against its source stays `sourced` through any number of tasks.
 - [x] The check makes no provider call and sends nothing.
 - [x] A held result does not reach dependent tasks, and a plan with one still settles.
 - [x] The owner can accept, repeat or reject a held result. No MCP tool can.
@@ -98,10 +99,13 @@ A new attempt adds rows and keeps the earlier ones. Results from before migratio
 | The check itself fails | `ESCALATED`, never `COMPLETED` |
 | The database is locked | The task stays in `REVIEW` and is tried again |
 | A dependency finished before migration 7 and has no registry rows | Evidence from it is `unverified` |
+| A dependency was checked before Phase 4.1 and has a quote of a finding recorded as `sourced` | The record stays as it is and readable. The quote is traced again and does not pass on as `sourced` |
 
 ## Known limits
 
 - **`sourced` means that the quote is there, not that the finding follows from it or is true.** A worker can quote a real sentence and draw a wrong conclusion. A very short quote proves little.
+- **A correct finding of an earlier task is `unverified` in a later task too.** The check cannot tell a right conclusion from a wrong one. The later task gets `sourced` only if it repeats the quote behind the finding.
+- The rule follows `depends_on` only. If Claude copies a finding into the `context` of a new task, it counts as context, and a quote of it is `sourced`.
 - A finding that something is missing from a document ("no termination clause") has no quote. It is held, or `unverified` if the worker names model knowledge as its source.
 - A worker can also name model knowledge for something it read in the document. The finding then passes as `unverified`, not as `sourced`.
 - A quote that joins several document units, for example two OCR lines, is held.

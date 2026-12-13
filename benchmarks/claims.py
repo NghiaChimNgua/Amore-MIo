@@ -1,6 +1,7 @@
 """Offline reproduction for PHASE4.1_PLAN.md: `uv run python -m benchmarks.claims`.
 
-1. The present check labels a finding `sourced` when its quote is genuine, also when the finding says the opposite.
+1. The check labels a finding `sourced` when its quote is genuine, also when the finding says the opposite. A later task
+   that quotes that finding gets `unverified`.
 2. Simple local rules are compared on claims whose answer is known. They are an experiment: the runtime does not use them.
 
 All text is made up. Everything runs in a temporary folder with its own database, and no provider is called.
@@ -168,7 +169,8 @@ def main() -> int:
     print("\nkind                        follows  overlap  new number  other direction")
     for c in CLAIMS:
         print(f"{c.kind:27} {'yes' if c.follows else 'no':7} {overlap(c):8.0%}  {'flag' if new_number(c) else '-':10}  {'flag' if other_direction(c) else '-'}")
-    same = (states[False, quality.SOURCED] == wrong and second["evidence"][0]["state"] == quality.SOURCED and calls == 0)
+    same = (states[False, quality.SOURCED] == wrong and second["evidence"][0]["state"] == quality.UNVERIFIED
+            and second["status"] == "COMPLETED" and calls == 0)
     if not same:
         print("error: the check no longer behaves as PHASE4.1_PLAN.md describes", file=sys.stderr)
     return 0 if same else 1

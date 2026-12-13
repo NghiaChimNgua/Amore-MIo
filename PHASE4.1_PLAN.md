@@ -1,6 +1,6 @@
 # Phase 4.1 plan: findings that do not follow from their quote
 
-**Status: design for review. Nothing in the runtime is changed.** The only code is an offline reproduction, `benchmarks/claims.py`.
+**Status: option B is built, not merged and not in use yet. Everything else here is a design.** `benchmarks/claims.py` reproduces the problem offline.
 
 ## The problem
 
@@ -15,7 +15,7 @@ The quality gate of Phase 4 checks that a quote is in its source. It does not co
 `uv run python -m benchmarks.claims` reproduces it with the real check, in a temporary folder and without a provider call:
 
 - **17 of 17** made-up findings that do not follow from their genuine quote are `sourced`. So are the 12 of 12 that do follow. The check cannot tell them apart, because it never reads the two together.
-- **The false finding then becomes a source.** A later task that quotes `Route 4 was profitable in May.` from the earlier result gets `sourced` as well. `_sourced_texts` in `orchestra/quality.py` counts the text of a `sourced` finding as something an earlier task took from its sources. This part was not known. Phase 4 made sure that model knowledge does not become `sourced` by passing through another task, but a wrong conclusion does.
+- **The false finding then became a source.** A later task that quotes `Route 4 was profitable in May.` from the earlier result got `sourced` as well, because the check counted the text of a `sourced` finding as something the earlier task took from its sources. Option B ends this: the later task now gets `unverified`. The first point stays as it is.
 
 The instructions for Claude, in both modes, already say that `sourced` does not prove that a finding follows from its quote. The label alone does not say so.
 
@@ -51,7 +51,7 @@ An answer is held as a whole. With ten correct findings in one answer, this shar
 
 False findings are probably rare, which makes it worse. If 5% of findings are false and a check finds 80% of them with 5% false alarms, fewer than half of its flags are right (46%). At 1% it is one in seven. Someone who sees mostly false alarms stops reading them. Tasks that depend on a held answer also wait.
 
-**So a new check may hold results only after it has shown at most 1% false alarms.** That takes about 300 correct claims without a single one.
+**So a check that holds results would need a false-alarm rate of 1% or less on real answers.** No false alarm in 300 correct claims would suggest that (95% confidence), but only for claims like those in the sample.
 
 ## Options
 
@@ -69,7 +69,7 @@ Time and cost assume one check per answer with ten findings: 9.9 KB of text, 3 b
 
 Notes:
 
-- **B** is the only option that is exact, because it needs no judgement of meaning: a conclusion is not a source. It changes a rule of Phase 4 that was made on purpose. With the change made in memory only, 29 of the 30 tests in `tests/test_quality.py` pass. The other one, `test_evidence_from_an_earlier_task_keeps_its_state`, expects the present rule. It needs no migration. Its price: `unverified` would then mean "from memory" or "from an earlier conclusion", and how often later tasks quote findings is not known.
+- **B** is the only option that is exact, because it needs no judgement of meaning: a conclusion is not a source. It changes a rule of Phase 4 that was made on purpose. It needs no migration. Its price: `unverified` would then mean "from memory" or "from an earlier conclusion", and how often later tasks quote findings is not known.
 - **D** needs a new dependency and a downloaded model, or Apple's on-device model, which has no Python binding here and was not tried. According to search results that were not checked further, Apple's language features support Vietnamese only [from version 26.1](https://www.macrumors.com/2025/09/22/ios-26-1-apple-intelligence-languages/), while this Mac runs 26.0, and the [card of a common multilingual model](https://huggingface.co/MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7) expects lower quality in languages outside its training data. Either one would have to be measured on Vietnamese, numbers and negations first.
 - **E** needs one sentence in the tool instructions. Claude already receives findings and quotes, also for documents: the owner's approval says that the worker's answer returns to Claude Desktop. A different model than the worker reads it. Nothing enforces or records it, and it cannot be tested offline.
 - **F** is possible today without new code, for ordinary plans: the conductor adds a task that depends on the others and asks which findings do not follow. Such a task receives the findings and quotes, but not the original context. It does **not** work for document tasks. Each of those is a plan of its own, and sending its quotes again would be a new request that needs its own approval. That must stay so.
@@ -85,16 +85,37 @@ Nothing here changes a cap. The figures show what the CNY 20 per project and day
 
 Each check also reserves CNY 1.83 while it runs, because the answer limit is 64,000 tokens. A check that fails without a known cost keeps that until midnight, so ten of them use up the day. A check that the cap refuses must leave the finding as "not checked". It must never count as a pass.
 
+## Option B as built
+
+**Rule.** A quote from an earlier task is `sourced` only if it is in a quote that this task took from its own sources: a document part, its context, or, by the same rule, a task before it. Anything else in the earlier result is `unverified`: findings, summary, claims, limitations. A quote that is nowhere in the earlier result is still `unsupported` and holds the task, as before.
+
+| A later task quotes | Before | Now |
+|---|---|---|
+| a quote that the earlier task took from its source, or a part of it | `sourced` | `sourced` |
+| a `sourced` finding of the earlier task | `sourced` | `unverified`, the task is not held |
+| a finding from model knowledge | `unverified` | `unverified` |
+| something that is not in the earlier result | `unsupported`, held | `unsupported`, held |
+
+**Older records.** Nothing is rewritten and there is no migration. Findings and quotes from before keep the state they were given and stay readable. A quote of a finding that the old rule recorded as `sourced` does not pass on: the check follows each quote back to the task where it was taken from a source.
+
+**Limits.**
+
+- It does not find false findings. `Route 4 was profitable in May.` is still `sourced` in the task that wrote it.
+- Correct findings lose the label in later tasks too. The registry names the earlier task, so a reader can look up the quote there. The worker is not told to repeat quotes instead of findings: that would change its prompt, and its effect needs real calls to measure.
+- A finding with one `sourced` and one `unverified` piece of evidence is `sourced`, as before.
+- A fragment of a verified quote is `sourced`, also if it means something else without the rest, as before.
+- Only tasks linked by `depends_on` are traced. A finding that Claude copies into the `context` of a new task counts as context there.
+
 ## Recommendation
 
 There is no reliable offline way to decide whether a finding follows from its quote. Do not add C, and do not hold results because of any new check yet.
 
-1. **Step 1, small and offline: option B**, in its own pull request with its own tests. It does not find false claims. It keeps one from turning into evidence. The owner should first accept that some correct findings lose the label `sourced`.
-2. **Step 2, optional: option E**, one sentence in the instructions for Claude: compare each finding with its quote before presenting it as established, and say so when it does not follow. It is advice, without cost per call and without more reviews.
-3. **Step 3, optional and only if the owner approves the spending: measure F** before anyone relies on it:
+1. **Step 1, small and offline: option B.** The owner accepted it on 2026-12-14. It does not find false claims. It keeps one from turning into evidence.
+2. **Step 2, optional: option E**, one sentence in the instructions for Claude: compare each finding with its quote before presenting it as established, and say so when it does not follow. It stays advice: nothing enforces it, and it holds nothing. Not built.
+3. **Step 3, optional and only if the owner approves the spending: explore F.** No automatic judge and no hold rule is built from it:
    - Made-up claims only, with known answers: 300 that follow and 100 that do not, half of them Vietnamese, including the kinds in `benchmarks/claims.py`. Someone other than the author checks the labels.
    - 40 calls with ten claims each, about CNY 5.60 in all at the assumed length, in one project under the present caps. One at a time, no second round without a new decision.
-   - It may hold results only with no more than 1% false alarms and at least 80% of the false claims found. With less, it stays advice or is dropped.
+   - The sample is exploratory. Made-up claims can show that F is not good enough. They cannot establish its error rates on real answers, so a good result does not justify a hold rule.
 
 Whatever is added later, these rules should hold:
 
@@ -102,12 +123,12 @@ Whatever is added later, these rules should hold:
 - A check that did not run, failed or was refused is shown as "not checked".
 - No document text goes to a provider without the owner's approval of that exact request.
 
-## Not changed by this plan
+## Not changed
 
-Runtime, schema, settings, models, effort, workers, retries, approval rules, caps and dependencies. No provider was called.
+Schema, settings, models, effort, workers, retries, the worker's prompt, approval rules, caps and dependencies. No provider was called.
 
-## Questions for the review
+## Decided and open
 
-1. Is it right that a finding of an earlier task, even a correct one, counts as `unverified` (option B)? Or should it get a state of its own, which needs a migration?
-2. Is a sentence of advice to Claude (option E) worth having, although nothing enforces it?
-3. Is the limit of 1% false alarms right for results that wait for the owner?
+- Decided on 2026-12-14: a finding of an earlier task is `unverified` in a later one, also when it is correct. The existing state is used, so no migration.
+- Decided on 2026-12-14: no automatic judge and no hold rule from option F.
+- Open: whether the sentence of advice to Claude (option E) is worth having, although nothing enforces it.
