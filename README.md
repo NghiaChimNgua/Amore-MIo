@@ -2,7 +2,7 @@
 
 A personal multi-agent research runtime for macOS. Claude Opus conducts. DeepSeek workers execute delegated tasks. A local Python runtime keeps every project, task, result, token count and cost in SQLite, independent of any chat history.
 
-**Status: Phases 1–2 (core infrastructure, agent orchestration), Phase 3.1 (local document import and extraction), Phase 3.2 (local OCR), Phase 3.3 (local extraction of tables and charts), Phase 3.0 (approval for document text, and hard daily spend caps for every billable call), Phase 4 (evidence registry and quality gate), Phase 5 (cost tuning: DeepSeek's off-peak rate) and Phase 6 (local dashboard, without a start at login).** Working today: persistent storage, both provider adapters, the Claude Desktop MCP server, mode switching, Keychain secrets, health checks, plans with task dependencies, a parallel worker pool with retry and crash recovery, the api-mode conductor, the CLI, local import and text extraction for PDF, DOCX, XLSX and PPTX, local OCR for scanned PDF pages, JPEG and PNG, tables with rows and columns from PDFs and scans, chart values from Office files, a local check of the evidence for every finding, a read-only status page in the browser, and 546 offline tests. Not built yet: the last part of Phase 3 (reading charts that exist only as a picture) and Phase 7 (benchmarks).
+**Status: Phases 1–2 (core infrastructure, agent orchestration), Phase 3.1 (local document import and extraction), Phase 3.2 (local OCR), Phase 3.3 (local extraction of tables and charts), Phase 3.0 (approval for document text, and hard daily spend caps for every billable call), Phase 4 (evidence registry and quality gate), Phase 5 (cost tuning: DeepSeek's off-peak rate), Phase 6 (local dashboard, without a start at login) and Phase 7 (offline benchmarks of the local parts).** Working today: persistent storage, both provider adapters, the Claude Desktop MCP server, mode switching, Keychain secrets, health checks, plans with task dependencies, a parallel worker pool with retry and crash recovery, the api-mode conductor, the CLI, local import and text extraction for PDF, DOCX, XLSX and PPTX, local OCR for scanned PDF pages, JPEG and PNG, tables with rows and columns from PDFs and scans, chart values from Office files, a local check of the evidence for every finding, a read-only status page in the browser, offline benchmarks, and 571 offline tests. Not built yet: the last part of Phase 3 (reading charts that exist only as a picture).
 
 ## Requirements
 
@@ -257,11 +257,22 @@ Back up by copying `storage/` while no `orchestra` process is writing.
 ## Tests
 
 ```bash
-uv run pytest                 # 546 offline tests, no network, no cost
+uv run pytest                 # 571 offline tests, no network, no cost
 uv run pytest -m live         # real DeepSeek and Claude calls (a few cents); needs keys
 ```
 
 Layout: unit tests in `tests/`, the real MCP server over stdio in `tests/integration/`, P0 security properties in `tests/security/`, paid calls in `tests/live/`.
+
+## Benchmarks (offline)
+
+```bash
+uv run python -m benchmarks                   # about 2 minutes, stops by itself after 5
+uv run python -m benchmarks --out result.json # also keep the result
+```
+
+Measures how exactly and how fast this Mac reads text, scans, tables and stored chart values, and whether the evidence check holds false quotes. It makes its own files, works in a temporary folder, calls no provider and does not open your database.
+
+`PHASE7_PLAN.md` says what each number means, what the results of 2026-12-14 were, and what they do not establish: they come from clean, made-up pages, so real documents can be worse, and they say nothing about the answers of DeepSeek or Claude. Compare two results only when both show the same `inputs_sha256`.
 
 ## Project layout
 
@@ -290,6 +301,7 @@ orchestra/
   integrations/claude_api.py     Anthropic API adapter (api mode only)
   integrations/deepseek_api.py   DeepSeek adapter
   integrations/claude_desktop_mcp.py   MCP server for Claude Desktop
+benchmarks/              offline benchmark: made-up files, counts, recorded results
 tests/
 IMPLEMENTATION_LOG.md
 ```

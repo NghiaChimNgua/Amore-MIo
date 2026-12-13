@@ -576,3 +576,44 @@ Checks, all on temporary roots with made-up data:
 - The whole offline suite, run once with a limit of 10 minutes: 546 passed, 0 failed, 2 deselected (live tests), in 59 seconds. After this run only documentation and one code comment changed.
 - Real browser: `uv run orchestra dashboard --port 8790` in a zsh on its own terminal. macOS opened the printed address in Safari, the default browser, and the page showed all its sections. A wrong word repeated the instruction, and `q` stopped the server. The keys came from a test program, not from a person at the keyboard.
 - The recorded file, database and network actions of these runs named only the temporary root and the loopback address. The temporary database did not change.
+
+## 2026-12-14 — Phase 7: offline benchmarks
+
+Built on the branch `phase7-benchmarks-20261214`, which starts at `f67b7c1`. `PHASE7_PLAN.md` is the specification; none existed before. No change to `orchestra/`, `config/`, the schema, the MCP tools or the dependencies.
+
+### Built
+
+- `python -m benchmarks` makes 31 files from a fixed seed, runs each through the real import three times in a temporary folder, and compares what comes back with what is known to be in them. It also gives the evidence check made-up answers with known faults.
+- `benchmarks/fixtures.py` makes the files, `benchmarks/scores.py` counts, `benchmarks/__main__.py` runs and shows. `benchmarks/results/2026-12-14.json` is the first recorded result.
+
+### Decisions
+
+- Counts with their totals, no combined score and no pass marks. Nobody has decided which numbers are good enough.
+- A scan is the picture of a digital page drawn by the same code, so the known content is the same for both.
+- The benchmark sets its data folder itself. `data_dir` in `config/settings.yaml` can be an absolute path, and then a copy of the settings would have led to the production database.
+- What the pipeline cannot do is tried on every run and listed as unsupported, with a note on whether the import reports the gap. If one of them starts to work, the list says so.
+- Only made-up files, no public ones. The public files of Phase 3.3 have no known content to compare with.
+
+### Found
+
+The results are in `PHASE7_PLAN.md`. Not fixed here:
+
+- Vietnamese accents are the weak point of the OCR: 33 of 160 lines with an error, 25 of them without a warning.
+- A scanned table lost a minus sign without a mark (`-4.5` became `4.5`).
+- The evidence check holds a genuine quote when its minus sign is typographic (`−`).
+- A chart in a PNG file is not read, and the import does not say so.
+
+### Found and fixed while testing
+
+- With empty document limits in `config/settings.yaml`, which is how the owner switches sending off, the evidence suite stopped with an error, although it sends nothing. The benchmark now uses its own limits, in memory only. A test proves that it then works, calls no provider and leaves the settings as they are, and that the real gate still refuses.
+
+### Checks (commands and results)
+
+Everything ran in a separate copy of the repository with made-up data. No provider was called. The production database was not opened.
+
+- `.venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_benchmarks.py tests/test_documents.py tests/test_tables.py tests/test_ocr.py tests/test_charts.py tests/test_quality.py tests/test_gate.py tests/security tests/integration`: 296 passed.
+- `.venv/bin/python -B -m pytest -v -p no:cacheprovider -o faulthandler_timeout=120`, the whole offline suite with a limit of 10 minutes for all its processes: 571 passed, 0 failed, 2 deselected (live tests), in 94 seconds. Only documentation changed after this run. An earlier full run, before the fix below, had 570 passed.
+- The complete benchmark was run again after the last code change, with every network operation denied: everything except the times is the same as in the recorded result.
+- Every wrong line and nearly every wrong cell was listed and compared by eye with the known content. All were errors of the pipeline, not of the counting.
+- With the benchmark's own data folder switched off in memory, the test for it failed, as it should.
+- Not run: live, acceptance, recovery, mutation and stress tests, and public files.
