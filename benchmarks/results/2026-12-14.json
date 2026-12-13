@@ -1,0 +1,709 @@
+{
+ "date": "2026-12-14",
+ "runs": 3,
+ "cases_that_varied": [],
+ "provider_calls": 0,
+ "inputs_sha256": "e78e040d26d58bfdd6c20bba6f40f21c4a308d6f778205599c19be31c3206c70",
+ "orchestra_sha256": "88c3ccfdd7ff78cff4069ee4097270ff50367fa945a9c860cff0b3b6e7872325",
+ "environment": {
+  "python": "3.12.14",
+  "macos": "26.0",
+  "chip": "Apple M3",
+  "packages": {
+   "openpyxl": "3.1.5",
+   "pdfplumber": "0.11.11",
+   "pillow": "13.0.0",
+   "pyobjc-framework-Quartz": "13.1",
+   "pyobjc-framework-Vision": "13.1",
+   "pypdf": "6.21.4",
+   "python-docx": "1.2.0",
+   "python-pptx": "1.0.2",
+   "XlsxWriter": "3.3.5"
+  },
+  "ocr": {
+   "engine": "Apple Vision",
+   "request": "VNRecognizeTextRequest",
+   "revision": 3,
+   "languages": [
+    "vi-VT",
+    "en-US"
+   ],
+   "language_correction": false
+  }
+ },
+ "cases": [
+  {
+   "suite": "text",
+   "case": "PDF, English",
+   "pages": 3,
+   "counts": {
+    "lines": 120,
+    "lines_exact": 120,
+    "characters": 6201,
+    "character_edits": 0
+   },
+   "seconds": {
+    "median": 0.55,
+    "min": 0.55,
+    "max": 1.575
+   }
+  },
+  {
+   "suite": "text",
+   "case": "PDF, Vietnamese",
+   "pages": 3,
+   "counts": {
+    "lines": 120,
+    "lines_exact": 120,
+    "characters": 6179,
+    "character_edits": 0
+   },
+   "seconds": {
+    "median": 0.597,
+    "min": 0.594,
+    "max": 2.371
+   }
+  },
+  {
+   "suite": "text",
+   "case": "DOCX, both languages",
+   "pages": 1,
+   "counts": {
+    "lines": 30,
+    "lines_exact": 30,
+    "characters": 1512,
+    "character_edits": 0
+   },
+   "seconds": {
+    "median": 0.089,
+    "min": 0.087,
+    "max": 0.34
+   }
+  },
+  {
+   "suite": "text",
+   "case": "PPTX, both languages",
+   "pages": 5,
+   "counts": {
+    "lines": 20,
+    "lines_exact": 20,
+    "characters": 1003,
+    "character_edits": 0
+   },
+   "seconds": {
+    "median": 0.117,
+    "min": 0.117,
+    "max": 0.432
+   }
+  },
+  {
+   "suite": "text",
+   "case": "XLSX, values and formulas",
+   "pages": 1,
+   "counts": {
+    "lines": 120,
+    "lines_exact": 120,
+    "characters": 3833,
+    "character_edits": 0
+   },
+   "seconds": {
+    "median": 0.118,
+    "min": 0.116,
+    "max": 0.433
+   }
+  },
+  {
+   "suite": "ocr",
+   "case": "English, 200 dpi",
+   "pages": 1,
+   "counts": {
+    "lines": 40,
+    "lines_exact": 40,
+    "characters": 2032,
+    "character_edits": 0,
+    "numbers": 86,
+    "numbers_exact": 86,
+    "lines_wrong_unmarked": 0
+   },
+   "seconds": {
+    "median": 0.91,
+    "min": 0.902,
+    "max": 8.821
+   }
+  },
+  {
+   "suite": "ocr",
+   "case": "English, 96 dpi",
+   "pages": 1,
+   "counts": {
+    "lines": 40,
+    "lines_exact": 40,
+    "characters": 2032,
+    "character_edits": 0,
+    "numbers": 86,
+    "numbers_exact": 86,
+    "lines_wrong_unmarked": 0
+   },
+   "seconds": {
+    "median": 0.877,
+    "min": 0.832,
+    "max": 2.061
+   }
+  },
+  {
+   "suite": "ocr",
+   "case": "English, 72 dpi",
+   "pages": 1,
+   "counts": {
+    "lines": 40,
+    "lines_exact": 39,
+    "characters": 2032,
+    "character_edits": 1,
+    "numbers": 86,
+    "numbers_exact": 86,
+    "lines_wrong_unmarked": 1
+   },
+   "seconds": {
+    "median": 0.803,
+    "min": 0.784,
+    "max": 1.877
+   }
+  },
+  {
+   "suite": "ocr",
+   "case": "English, 200 dpi, worn",
+   "pages": 1,
+   "counts": {
+    "lines": 40,
+    "lines_exact": 39,
+    "characters": 2032,
+    "character_edits": 1,
+    "numbers": 86,
+    "numbers_exact": 86,
+    "lines_wrong_unmarked": 1
+   },
+   "seconds": {
+    "median": 1.141,
+    "min": 1.015,
+    "max": 1.436
+   }
+  },
+  {
+   "suite": "ocr",
+   "case": "Vietnamese, 200 dpi",
+   "pages": 1,
+   "counts": {
+    "lines": 40,
+    "lines_exact": 34,
+    "characters": 2025,
+    "character_edits": 6,
+    "numbers": 86,
+    "numbers_exact": 86,
+    "lines_wrong_unmarked": 6
+   },
+   "seconds": {
+    "median": 0.991,
+    "min": 0.951,
+    "max": 1.143
+   }
+  },
+  {
+   "suite": "ocr",
+   "case": "Vietnamese, 96 dpi",
+   "pages": 1,
+   "counts": {
+    "lines": 40,
+    "lines_exact": 32,
+    "characters": 2025,
+    "character_edits": 8,
+    "numbers": 86,
+    "numbers_exact": 85,
+    "lines_wrong_unmarked": 8
+   },
+   "seconds": {
+    "median": 0.933,
+    "min": 0.873,
+    "max": 0.964
+   }
+  },
+  {
+   "suite": "ocr",
+   "case": "Vietnamese, 72 dpi",
+   "pages": 1,
+   "counts": {
+    "lines": 40,
+    "lines_exact": 22,
+    "characters": 2025,
+    "character_edits": 21,
+    "numbers": 86,
+    "numbers_exact": 85,
+    "lines_wrong_unmarked": 10
+   },
+   "seconds": {
+    "median": 0.81,
+    "min": 0.808,
+    "max": 0.949
+   }
+  },
+  {
+   "suite": "ocr",
+   "case": "Vietnamese, 200 dpi, worn",
+   "pages": 1,
+   "counts": {
+    "lines": 40,
+    "lines_exact": 39,
+    "characters": 2025,
+    "character_edits": 1,
+    "numbers": 86,
+    "numbers_exact": 86,
+    "lines_wrong_unmarked": 1
+   },
+   "seconds": {
+    "median": 1.045,
+    "min": 1.036,
+    "max": 1.048
+   }
+  },
+  {
+   "suite": "tables",
+   "case": "PDF, full grid",
+   "pages": 10,
+   "counts": {
+    "tables": 10,
+    "tables_found": 10,
+    "tables_exact": 10,
+    "tables_extra": 0,
+    "cells": 491,
+    "cells_exact": 491,
+    "cells_marked_unreadable": 0,
+    "cells_wrong_unmarked": 0,
+    "cells_missing": 0
+   },
+   "seconds": {
+    "median": 0.574,
+    "min": 0.544,
+    "max": 0.622
+   }
+  },
+  {
+   "suite": "tables",
+   "case": "scan, full grid",
+   "pages": 10,
+   "counts": {
+    "tables": 10,
+    "tables_found": 10,
+    "tables_exact": 9,
+    "tables_extra": 0,
+    "cells": 491,
+    "cells_exact": 483,
+    "cells_marked_unreadable": 8,
+    "cells_wrong_unmarked": 0,
+    "cells_missing": 0
+   },
+   "seconds": {
+    "median": 3.886,
+    "min": 3.824,
+    "max": 4.01
+   }
+  },
+  {
+   "suite": "tables",
+   "case": "worn scan, full grid",
+   "pages": 10,
+   "counts": {
+    "tables": 10,
+    "tables_found": 10,
+    "tables_exact": 3,
+    "tables_extra": 0,
+    "cells": 491,
+    "cells_exact": 440,
+    "cells_marked_unreadable": 49,
+    "cells_wrong_unmarked": 2,
+    "cells_missing": 0
+   },
+   "seconds": {
+    "median": 4.157,
+    "min": 4.071,
+    "max": 4.182
+   }
+  },
+  {
+   "suite": "tables",
+   "case": "PDF, few lines",
+   "pages": 10,
+   "counts": {
+    "tables": 10,
+    "tables_found": 10,
+    "tables_exact": 10,
+    "tables_extra": 0,
+    "cells": 386,
+    "cells_exact": 386,
+    "cells_marked_unreadable": 0,
+    "cells_wrong_unmarked": 0,
+    "cells_missing": 0
+   },
+   "seconds": {
+    "median": 0.488,
+    "min": 0.481,
+    "max": 0.548
+   }
+  },
+  {
+   "suite": "tables",
+   "case": "scan, few lines",
+   "pages": 10,
+   "counts": {
+    "tables": 10,
+    "tables_found": 10,
+    "tables_exact": 8,
+    "tables_extra": 0,
+    "cells": 386,
+    "cells_exact": 384,
+    "cells_marked_unreadable": 0,
+    "cells_wrong_unmarked": 2,
+    "cells_missing": 0
+   },
+   "seconds": {
+    "median": 3.687,
+    "min": 3.582,
+    "max": 4.024
+   }
+  },
+  {
+   "suite": "tables",
+   "case": "PDF, no lines",
+   "pages": 10,
+   "counts": {
+    "tables": 10,
+    "tables_found": 10,
+    "tables_exact": 10,
+    "tables_extra": 0,
+    "cells": 484,
+    "cells_exact": 484,
+    "cells_marked_unreadable": 0,
+    "cells_wrong_unmarked": 0,
+    "cells_missing": 0
+   },
+   "seconds": {
+    "median": 0.496,
+    "min": 0.491,
+    "max": 0.591
+   }
+  },
+  {
+   "suite": "tables",
+   "case": "scan, no lines",
+   "pages": 10,
+   "counts": {
+    "tables": 10,
+    "tables_found": 10,
+    "tables_exact": 10,
+    "tables_extra": 0,
+    "cells": 484,
+    "cells_exact": 484,
+    "cells_marked_unreadable": 0,
+    "cells_wrong_unmarked": 0,
+    "cells_missing": 0
+   },
+   "seconds": {
+    "median": 3.83,
+    "min": 3.744,
+    "max": 3.877
+   }
+  },
+  {
+   "suite": "tables",
+   "case": "PDF without tables",
+   "pages": 6,
+   "counts": {
+    "tables": 0,
+    "tables_found": 0,
+    "tables_exact": 0,
+    "tables_extra": 0,
+    "cells": 0,
+    "cells_exact": 0,
+    "cells_marked_unreadable": 0,
+    "cells_wrong_unmarked": 0,
+    "cells_missing": 0
+   },
+   "seconds": {
+    "median": 0.818,
+    "min": 0.809,
+    "max": 0.831
+   }
+  },
+  {
+   "suite": "tables",
+   "case": "scan without tables",
+   "pages": 6,
+   "counts": {
+    "tables": 0,
+    "tables_found": 0,
+    "tables_exact": 0,
+    "tables_extra": 0,
+    "cells": 0,
+    "cells_exact": 0,
+    "cells_marked_unreadable": 0,
+    "cells_wrong_unmarked": 0,
+    "cells_missing": 0
+   },
+   "seconds": {
+    "median": 3.845,
+    "min": 3.695,
+    "max": 3.855
+   }
+  },
+  {
+   "suite": "tables",
+   "case": "DOCX, merged cells",
+   "pages": 1,
+   "counts": {
+    "tables": 3,
+    "tables_found": 3,
+    "tables_exact": 3,
+    "tables_extra": 0,
+    "cells": 142,
+    "cells_exact": 142,
+    "cells_marked_unreadable": 0,
+    "cells_wrong_unmarked": 0,
+    "cells_missing": 0
+   },
+   "seconds": {
+    "median": 0.109,
+    "min": 0.107,
+    "max": 0.115
+   }
+  },
+  {
+   "suite": "tables",
+   "case": "PPTX, merged cells",
+   "pages": 3,
+   "counts": {
+    "tables": 3,
+    "tables_found": 3,
+    "tables_exact": 3,
+    "tables_extra": 0,
+    "cells": 142,
+    "cells_exact": 142,
+    "cells_marked_unreadable": 0,
+    "cells_wrong_unmarked": 0,
+    "cells_missing": 0
+   },
+   "seconds": {
+    "median": 0.14,
+    "min": 0.137,
+    "max": 0.146
+   }
+  },
+  {
+   "suite": "charts",
+   "case": "PPTX",
+   "pages": 3,
+   "counts": {
+    "charts": 3,
+    "charts_found": 3,
+    "values": 36,
+    "values_exact": 36,
+    "labels": 24,
+    "labels_exact": 24
+   },
+   "seconds": {
+    "median": 0.182,
+    "min": 0.174,
+    "max": 0.196
+   }
+  },
+  {
+   "suite": "charts",
+   "case": "XLSX",
+   "pages": 2,
+   "counts": {
+    "charts": 2,
+    "charts_found": 2,
+    "values": 24,
+    "values_exact": 24,
+    "labels": 16,
+    "labels_exact": 16
+   },
+   "seconds": {
+    "median": 0.168,
+    "min": 0.16,
+    "max": 0.169
+   }
+  },
+  {
+   "suite": "evidence",
+   "case": "word for word",
+   "counts": {
+    "genuine": 18,
+    "genuine_accepted": 18
+   }
+  },
+  {
+   "suite": "evidence",
+   "case": "other spaces and line breaks",
+   "counts": {
+    "genuine": 18,
+    "genuine_accepted": 18
+   }
+  },
+  {
+   "suite": "evidence",
+   "case": "other Unicode form",
+   "counts": {
+    "genuine": 18,
+    "genuine_accepted": 18
+   }
+  },
+  {
+   "suite": "evidence",
+   "case": "typographic minus sign",
+   "counts": {
+    "genuine": 18,
+    "genuine_accepted": 0
+   }
+  },
+  {
+   "suite": "evidence",
+   "case": "changed digit",
+   "counts": {
+    "false": 18,
+    "false_held": 18
+   }
+  },
+  {
+   "suite": "evidence",
+   "case": "number cut off",
+   "counts": {
+    "false": 18,
+    "false_held": 18
+   }
+  },
+  {
+   "suite": "evidence",
+   "case": "minus sign dropped",
+   "counts": {
+    "false": 18,
+    "false_held": 18
+   }
+  },
+  {
+   "suite": "evidence",
+   "case": "changed word",
+   "counts": {
+    "false": 18,
+    "false_held": 18
+   }
+  },
+  {
+   "suite": "evidence",
+   "case": "invented",
+   "counts": {
+    "false": 18,
+    "false_held": 18
+   }
+  },
+  {
+   "suite": "evidence",
+   "case": "no quote",
+   "counts": {
+    "false": 18,
+    "false_held": 18
+   }
+  },
+  {
+   "suite": "evidence",
+   "case": "source that was not given",
+   "counts": {
+    "false": 18,
+    "false_held": 18
+   }
+  },
+  {
+   "suite": "evidence",
+   "case": "model knowledge",
+   "counts": {
+    "memory": 18,
+    "memory_labelled": 18
+   }
+  },
+  {
+   "suite": "evidence",
+   "case": "quote over two paragraphs",
+   "counts": {
+    "genuine": 7,
+    "genuine_accepted": 0
+   }
+  },
+  {
+   "suite": "evidence",
+   "case": "part that was not approved",
+   "counts": {
+    "false": 2,
+    "false_held": 2
+   }
+  },
+  {
+   "suite": "evidence",
+   "case": "one whole answer",
+   "counts": {},
+   "seconds": {
+    "median": 0.012,
+    "min": 0.011,
+    "max": 0.015
+   }
+  }
+ ],
+ "unsupported": [
+  {
+   "capability": "chart in a picture",
+   "status": "unsupported",
+   "tried": 1,
+   "handled": 0,
+   "reported": false
+  },
+  {
+   "capability": "chart drawn in a PDF",
+   "status": "unsupported",
+   "tried": 1,
+   "handled": 0,
+   "reported": true
+  },
+  {
+   "capability": "chart as a picture on a slide",
+   "status": "unsupported",
+   "tried": 1,
+   "handled": 0,
+   "reported": true
+  },
+  {
+   "capability": "text in a picture in a DOCX file",
+   "status": "unsupported",
+   "tried": 1,
+   "handled": 0,
+   "reported": true
+  },
+  {
+   "capability": "text in a picture on a PDF page with digital text",
+   "status": "unsupported",
+   "tried": 1,
+   "handled": 0,
+   "reported": true
+  },
+  {
+   "capability": "whether a finding follows from its quote",
+   "status": "unsupported",
+   "tried": 10,
+   "handled": 0,
+   "reported": false
+  }
+ ],
+ "not_measured": [
+  "real scans, photos, handwriting and stamps",
+  "real business documents",
+  "languages other than English and Vietnamese",
+  "long files and the 30 s limit",
+  "charts in DOCX files",
+  "answers of DeepSeek or Claude, their cost and their speed"
+ ]
+}
