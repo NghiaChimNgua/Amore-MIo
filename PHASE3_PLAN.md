@@ -1,13 +1,14 @@
 # Phase 3 — Document Intelligence
 
-## Status (2026-12-13)
+## Status (2026-12-14)
 
 | Part | State |
 |---|---|
 | 3.1 Local intake and digital text extraction | Built, committed (`4505496`) and in use. Production is at schema v7 |
 | 3.0 Data and cost gates | Built, reviewed and committed (`11fbe04`). Tested with synthetic files and mock providers only. The owner set the document limits and the daily provider caps on 2026-12-13. In force: the production server runs with the gate and the caps on schema v7 |
 | 3.2 Scanned documents and images (OCR) | Built, reviewed and committed (`39555e9`). One live smoke import worked; 33 of its 196 regions need a check against the original |
-| 3.3 Complex tables, charts and analysis handoff | Local part built, reviewed and committed (`f85b1e6`, with the review fixes `0bcd73f` and `8f701e8`). Tested with generated and public sample files only. Sending a picture to a cloud vision model is not built: the owner asked for local extraction only |
+| 3.3 Complex tables, charts and analysis handoff | Local part built, reviewed and committed (`f85b1e6`, with the review fixes `0bcd73f` and `8f701e8`). Tested with generated and public sample files only. Charts that exist only as a picture: 3.4 |
+| 3.4 Charts that exist only as a picture | Built, not yet reviewed, merged or deployed. Tested with generated pictures and a mock provider only: no picture has been sent to DeepSeek yet, so the quality of its answers is not known |
 
 ## Goal
 
@@ -206,7 +207,7 @@ On another 450 scanned tables, 10 of about 12,000 value cells were wrong without
 
 Known limits:
 
-- [ ] **Values that exist only as a picture are not read**: charts and diagrams in PDFs, scans and images. Their page is reported when the PDF draws them with shapes; a chart inside a scan or photo is not recognised as one. This is the part that a cloud vision model could do.
+- [ ] **Values that exist only as a picture are not read**: charts and diagrams in PDFs, scans and images. Their page is reported when the PDF draws them with shapes; a chart inside a scan or photo is not recognised as one. Since 3.4 the owner can approve sending such a region to a vision model.
 - [ ] **A rebuilt table can be wrong.** Real scans have not been measured, and OCR errors stay as they are. A heading centred over several columns without lines can end up in one of them. Text columns without lines are found only from three short columns; a two-column text list stays plain text unless its second column holds numbers.
 - [ ] **OCR confuses commas and periods in small text**: on a generated sheet with 22 px type all digits of 1,440 numbers were right, but 178 had a period instead of a comma (`17.612` for `17,612`). A scanned table that mixes both styles carries a warning; if all of them are misread, nothing shows it.
 - [ ] A table that continues on the next page is stored as one table per page. A table of contents can be stored as a table.
@@ -215,15 +216,54 @@ Known limits:
 - [ ] Long files: in 15 s the search covers about 110 to 190 dense digital pages, or 17 to 70 scanned pages. Scans take 2 to 20% longer than before during that time, and up to 5 s longer when their tables are hard to work out, so a scan that needs more than about 25 s for its text alone can be refused. Split it.
 - [ ] Sending a whole page sends its text and its tables. Select the table alone to avoid the repetition.
 
-Remaining:
-
-- [ ] A user-approved, budget-capped request that sends a selected region as a picture to a cloud vision model. It needs the owner's decision, because the current gate covers text only.
-
 Original scope:
 
 - Detect content that local extraction cannot reliably interpret and describe the limitation.
 - Only after §3.0 is implemented, allow a user-approved, budget-capped request for selected regions to a cloud vision/model provider.
 - Keep provenance attached through task context and returned findings. Evidence Registry and the broader quality gate remain Phase 4, but Phase 3 must preserve the metadata they will need.
+
+### 3.4 — Charts that exist only as a picture (built)
+
+One approved region of a PDF page, JPEG or PNG goes to DeepSeek's vision model, which returns the values of the chart. It uses the gate, the caps and the worker of 3.0.
+
+1. Claude calls `preview_picture` with the document, a page or image, and a region in percent. The region is drawn on this Mac, in the same isolated child process as the import, and stored as a PNG file. Nothing is sent, and Claude gets no picture.
+2. The owner runs `uv run orchestra approve PRV-...`. It shows the fixed text that goes along, opens the stored PNG file, and then shows the region, size, SHA-256, destination, model and cost. Only then does it show the code. If the picture does not open, there is no code.
+3. Claude calls `send_document`. The gate reads the same file again, rebuilds the request, compares it with the approved one and checks the limits and the daily cap. The file is never drawn a second time, so the bytes that the owner saw are the bytes that are sent.
+
+Done:
+
+- [x] The approval covers the picture's bytes, region and size, the document's SHA-256, the maximum cost, and everything that a text approval covers: destination, endpoint, model, effort, answer limit, fixed text, price, limits, caps and exchange rate. Any change refuses the request before a byte leaves. A text approval works as before, also one made before this change.
+- [x] Only the region is sent: no other part of the page, no file name, no document id, no properties of the original file. The text that goes along is fixed (`orchestra/agents/chart_reader.py`); Claude cannot add to it.
+- [x] Every value says how it was read: `printed` with the number as it is written, `estimated` from the axis, or `unreadable` without a value. Local code checks the form of the answer. A malformed answer is tried again with the same bytes. An answer without any value is not.
+- [x] **Every finding from a picture is `unverified`.** Nothing on this Mac can compare the value with the picture. It does not become a part of the document either, so a later task cannot quote it as a source.
+- [x] No migration. `document_previews.parts` holds a JSON object for a picture and a list for text. The code from before refuses a picture request and sends nothing.
+- [x] To switch it off, remove the `vision` block from `config/models.yaml`.
+
+**The route.** DeepSeek's own pages, checked on 2026-12-14:
+
+| Fact | Source |
+|---|---|
+| `deepseek-flash` takes images, `deepseek-v4-pro` (the worker) does not. Price per million tokens at peak: $0.30 input, $1.20 answer; half of that off-peak | [Pricing](https://api-docs.deepseek.com/quick_start/pricing/) |
+| PNG inside the request; at most 8,192 pixels per side, 32 MiB per picture and 48 MiB per request; larger pictures are reduced to about 1300 × 1300 pixels in total; at most 1,024 tokens per picture | [Vision](https://api-docs.deepseek.com/guides/vision/) |
+| The number of tokens can vary slightly from the calculation | [Token usage](https://api-docs.deepseek.com/quick_start/token_usage/) |
+
+Two other routes do not fit the gate. Claude Desktop does not show which model it uses, so an approval could not name it. The Anthropic API takes images too, but this runtime calls it in api mode only.
+
+**Cost assumptions.**
+
+- The reservation counts a picture as 2,048 tokens: twice the documented maximum, because the number can vary. All other bytes count as one token each, and the answer has its full length of 64,000 tokens, as for text. Counting the encoded file by the byte would reserve up to about $2 for a picture that costs a fraction of a cent.
+- The most that one attempt can cost is about $0.08 (CNY 0.53), nearly all of it the answer. Three attempts stay below $0.24, under the $2.00 per document task. The real cost replaces the reservation.
+- A call with 2,000 input and 4,000 answer tokens would cost about $0.005. How long real answers are has not been measured.
+- Pictures are reduced to 1300 × 1300 pixels in total before the owner sees them, because DeepSeek would do it anyway. Sending more would add bytes and no detail.
+
+Known limits:
+
+- [ ] **The accuracy is not known.** No provider was called. Compare the values with the picture, above all the estimated ones.
+- [ ] Small print on a full page is lost when the page is reduced. Select only the chart.
+- [ ] Pictures inside Word, Excel and PowerPoint files cannot be selected. Export the page or slide as PDF or PNG and import that.
+- [ ] Claude does not see the page, so the owner has to say where the chart is. A wrong region costs a new preview, not a call.
+- [ ] If Claude copies a value into the `context` of another task, it counts as context there, like any text (`PHASE4_PLAN.md`).
+- [ ] The PNG files of previews stay in `storage/documents/pictures/`, also after a refusal. Nothing deletes them.
 
 ## Data representation
 

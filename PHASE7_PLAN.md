@@ -129,7 +129,7 @@ None of this was changed here.
 - **That a finding is true.** The check accepted all ten findings that had a real quote and said something else.
 - **The speed on another Mac or under another load.** Other programs were running. The first OCR import took 8.8 s instead of 0.9 s, probably because macOS had to load its model; only the shortest, median and longest times are kept.
 - **That long documents fit into the 30 s limit.** The longest file here has 10 pages.
-- **Charts that exist only as a picture.** They are not read, so there is nothing to measure. A chart in a PNG file is not even reported as a gap.
+- **Charts that exist only as a picture.** The import does not read them, so there is nothing to measure. Since Phase 3.4 a model can read one after the owner's approval; that is not part of an offline benchmark. A chart in a PNG file is not even reported as a gap.
 
 ## Dependencies
 

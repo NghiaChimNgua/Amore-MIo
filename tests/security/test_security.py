@@ -60,4 +60,4 @@ def test_mcp_exposes_no_file_shell_or_delete_tools():
     tools = anyio.run(names)
     assert set(tools) == {"orchestra_status", "create_project", "list_projects", "list_plans", "submit_plan",
                           "get_plan", "delegate_task", "cancel_plan", "get_task", "import_document", "list_documents",
-                          "preview_document", "send_document", "get_evidence"}  # and none that approves or accepts
+                          "preview_document", "preview_picture", "send_document", "get_evidence"}  # and none that approves or accepts

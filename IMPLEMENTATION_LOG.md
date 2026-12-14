@@ -650,3 +650,34 @@ Everything ran in a separate copy of the repository with made-up data. No provid
 - PR #11 merged into `main` as `f00b523`. The project folder is clean on `main` at the same commit.
 - Claude Desktop was restarted. `storage/orchestra.log` records the two MCP servers starting at 06:23:02 and 06:23:05 on 2026-12-14, after the project folder update.
 - No migration was needed; the change does not alter the schema. No task or provider call was used as a live smoke test. The new rule is covered by the offline suite above.
+
+## 2026-12-14 — Phase 3.4: charts that exist only as a picture
+
+Built on the branch `phase3.4-chart-pictures-20261214`, which starts at `main` (`7a61693`). No change to the schema, the spend settings, the dependencies, the worker's prompt or the import. Not merged and not deployed.
+
+### Built
+
+- `preview_picture` (MCP) and `gate.preview_picture`: draw one region of a PDF page, JPEG or PNG on this Mac, store it as a PNG file and prepare one request with it. Nothing is sent.
+- `orchestra approve` opens the stored picture before it shows the code. `send_document` did not change.
+- `orchestra/agents/chart_reader.py`: the fixed text that goes along, the check of the answer, and its conversion to an ordinary worker result.
+- `config/models.yaml`: the role `vision` with `deepseek-flash`. Without it the feature is off.
+
+### Decisions
+
+- DeepSeek's vision model, because it uses the endpoint, key, daily cap and document limits that exist. `PHASE3_PLAN.md` section 3.4 lists the official pages and why two other routes do not fit.
+- The picture is drawn once, before the approval. The gate reads that file again for every check and every attempt, so the approved bytes are the bytes that are sent.
+- The reservation counts a picture as 2,048 tokens, twice DeepSeek's documented maximum. All other bytes still count as one token each. The amounts for text requests are the same as before.
+- Findings from a picture are always `unverified` and never become a part of the document.
+- No migration: the existing column for the selected parts holds the region.
+
+### Checks (commands and results)
+
+Everything ran in a separate copy of the repository with generated pictures and a mock provider. No provider was called. The production database was not opened.
+
+- The tests were written first. They failed because the feature did not exist. Three gaps found in a later review got their tests before their fix: the side limit of DeepSeek, a missing original, and message parts of another provider. One more test describes what already held: a swapped picture is not even opened.
+- Eleven safety parts were undone one at a time. Every time at least one test failed.
+- The whole route ran once on a generated Vietnamese chart with every network operation denied. The picture was looked at: it holds the chart and not the text above it.
+- `7a61693` wrote a temporary database with two approved text previews. The new code read both as still approved. The old code refused a picture preview of the new code and created no task and no call.
+- `.venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_chart_pictures.py tests/test_gate.py tests/test_budget.py tests/test_ocr.py tests/test_documents.py tests/test_quality.py tests/test_conductor.py tests/test_database.py tests/test_worker.py tests/test_dashboard.py tests/test_benchmarks.py tests/security tests/integration`: 552 passed.
+- `.venv/bin/python -B -m pytest -v -p no:cacheprovider -o faulthandler_timeout=120`, the whole offline suite, once, with a limit of 10 minutes: 691 passed, 0 failed, 2 deselected (live tests), in 199 seconds. Only documentation changed after this run.
+- Not run: live, acceptance, recovery, mutation and stress tests. **No real picture was sent, so it is not known how well the model reads charts, or that DeepSeek accepts the request as its pages describe it.** The macOS program that shows the picture was replaced by a stand-in in the tests.

@@ -117,6 +117,7 @@ def retry_or_fail(cfg: Config, store: Store, task_id: str, error: str, *,
 def run_task(cfg: Config, store: Store, task_id: str) -> dict:
     """Run a task the orchestrator has claimed (status ASSIGNED)."""
     from orchestra import gate, quality  # here, because they import this module
+    from orchestra.agents import chart_reader
     store.transition(task_id, "RUNNING")
     task = store.get_task(task_id)
 
@@ -140,7 +141,10 @@ def run_task(cfg: Config, store: Store, task_id: str) -> dict:
         json.dumps(output, ensure_ascii=False).encode()  # half a surrogate pair is valid JSON but cannot be stored
     except ValueError as e:
         return fail(f"worker output is not valid JSON: {e}", retryable=True)
-    if problems := validate(output):
+    picture = gate.picture_source(store, preview_id) if preview_id else None
+    if not (problems := (chart_reader.validate if picture else validate)(output)) and picture:
+        output = chart_reader.to_result(output, *picture)
+    if problems:
         return fail("worker output failed schema check: " + "; ".join(problems[:10]), retryable=True,
                     result=output if isinstance(output, dict) else None)
 

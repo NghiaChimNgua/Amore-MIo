@@ -197,8 +197,18 @@ def cmd_approve(cfg, args):
         if reply:
             raise ValueError("stopped before the end of the text. Nothing changed.")
         print("\n".join(rows[start:start + height]))
+    if picture := facts.get("picture_file"):
+        if subprocess.run(["/usr/bin/open", picture]).returncode:
+            raise ValueError("the picture could not be opened, so it cannot be approved. Nothing changed.")
+        reply = input("-- The exact picture to send is open in its own window. Enter: go on, no: decline --").strip()
+        if reply.lower() == "no":
+            print(gate.decide(cfg, store, args.preview_id, "no"))
+            return
+        if reply:
+            raise ValueError("stopped at the picture. Nothing changed.")
     print("\n== preview ==")
     for name, value in facts.items():
+        value = ", ".join(f"{k} {v}" for k, v in value.items()) if isinstance(value, dict) else value
         print(f"{name:20} " + _plain(", ".join(value) if isinstance(value, list) else value).replace("\n", " "))
     print(f"\nType {code} to approve exactly this request, or no to decline. Anything else changes nothing.")
     print(gate.decide(cfg, store, args.preview_id, input("> ")))

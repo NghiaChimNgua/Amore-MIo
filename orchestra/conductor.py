@@ -45,8 +45,8 @@ workers' results.
 - Worker confidence is self-reported, and evidence marked "model knowledge" is unverified: label such claims
   as unverified.
 - finding_states gives the runtime's check of each finding, in order. "sourced": its quote is in the source the task
-  was given, which does not prove that the finding follows from it. "unverified": model knowledge, or only what an
-  earlier task concluded. "unsupported": no evidence, or a quote that is not in its source; never present it as
+  was given, which does not prove that the finding follows from it. "unverified": model knowledge, read from a
+  picture, or only what an earlier task concluded. "unsupported": no evidence, or a quote that is not in its source; never present it as
   established.
 - Say which tasks failed, were blocked or were held for the owner (ESCALATED), and what that leaves open.
 - End with limitations and recommended next steps. Write in Markdown."""

@@ -23,6 +23,8 @@ RATE_RANGE = (5, 10)        # outside it the rate is a typing error, for example
 SETTINGS = (*(key for _, key in CAPS.values()), RATE)
 OVERHEAD_TOKENS = 1_000     # chat template and output-format tokens that a provider adds
 CLOCK_MARGIN = timedelta(minutes=5)  # between this Mac's clock and the moment at which a provider sets the rate
+PICTURE_TOKENS = 2_048      # twice DeepSeek's documented most for one picture of any size, which can "vary slightly":
+                            # https://api-docs.deepseek.com/guides/vision (checked 2026-12-14)
 OLD_CALL_TOKENS = 64_000    # the answer limit of calls recorded before schema v6, which kept no reservation
 
 
@@ -43,6 +45,15 @@ def cost(cfg: Config, model: str, input_tokens: float, output_tokens: float) -> 
     if not positive(price.get("input")) or not positive(price.get("output")):
         raise BudgetError(f"No valid price for {model} in config/models.yaml, so its cost cannot be limited.")
     return (input_tokens * price["input"] + output_tokens * price["output"]) / 1_000_000
+
+
+def input_bytes(payload: dict | str, sent_bytes: int) -> int:
+    """The bytes that count as one token each. A picture inside a DeepSeek request is billed by its size in pixels, so
+    its encoded file counts as PICTURE_TOKENS instead. Text never does, whatever it looks like."""
+    parts = [part for message in payload.get("messages", ()) if isinstance(message["content"], list)
+             for part in message["content"]] if isinstance(payload, dict) else []
+    pictures = [part["image_url"]["url"] for part in parts if isinstance(part, dict) and part["type"] == "image_url"]
+    return sent_bytes - sum(map(len, pictures)) + PICTURE_TOKENS * len(pictures)
 
 
 def maximum(cfg: Config, provider: str, model: str, sent_bytes: int, max_tokens: int) -> float:

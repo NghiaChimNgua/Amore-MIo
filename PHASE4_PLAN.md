@@ -41,7 +41,7 @@ Evidence and findings have one of three states:
 | State | Evidence | Finding |
 |---|---|---|
 | `sourced` | The quote is in the named source, word for word. From an earlier task: it is in one of that task's own `sourced` quotes | Has `sourced` evidence, and none that is `unsupported` |
-| `unverified` | `model knowledge`, or a quote of anything else in an earlier result: a finding, the summary, a claim, a quote that is itself not `sourced` | Has only such evidence |
+| `unverified` | `model knowledge`, a value that a model read from a picture, or a quote of anything else in an earlier result: a finding, the summary, a claim, a quote that is itself not `sourced` | Has only such evidence |
 | `unsupported` | The source or part was not given to the task, the quote is missing, or it is not in the source | Has no evidence, or some that is `unsupported` |
 
 A quote matches when the text is the same after Unicode normalisation (NFC) and with any run of spaces and line breaks counted as one space. It must not cut a number or drop its minus sign: `234` does not match `1,234`, and `6%` does not match `-6%`.

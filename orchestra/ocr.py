@@ -81,35 +81,42 @@ def open_pdf(path: Path):
     return pdf
 
 
+def draw_page(pdf, number: int, max_bytes: int):
+    """One PDF page as displayed: cropped, rotated, at 300 dpi or less if it would exceed max_bytes."""
+    page = Quartz.CGPDFDocumentGetPage(pdf, number)
+    if page is None:
+        raise OCRError("page not readable")
+    box = Quartz.CGPDFPageGetBoxRect(page, Quartz.kCGPDFCropBox).size
+    size = (box.width, box.height)
+    if Quartz.CGPDFPageGetRotationAngle(page) % 180:
+        size = size[::-1]
+    scale = min(DPI / 72, math.sqrt(max_bytes / 4 / (size[0] * size[1])))
+    width, height = (max(1, int(side * scale)) for side in size)
+    context = _canvas(width, height)
+    Quartz.CGContextSaveGState(context)
+    Quartz.CGContextScaleCTM(context, width / size[0], height / size[1])
+    Quartz.CGContextConcatCTM(context, Quartz.CGPDFPageGetDrawingTransform(
+        page, Quartz.kCGPDFCropBox, Quartz.CGRectMake(0, 0, *size), 0, True))
+    Quartz.CGContextDrawPDFPage(context, page)
+    Quartz.CGContextRestoreGState(context)
+    return context
+
+
 def read_page(pdf, number: int, max_bytes: int, scan_px: int, budget: tables.Budget) -> Scan:
-    """OCR one PDF page as displayed: cropped, rotated, at 300 dpi or less if it would exceed max_bytes.
+    """OCR one PDF page.
 
     scan_px is the longest side of the scanned picture, or 0. Enlarging a coarse scan adds no detail,
     so text height is reported in the scan's own pixels.
     """
-    page = Quartz.CGPDFDocumentGetPage(pdf, number)
-    if page is None:
-        raise OCRError("page not readable")
     with objc.autorelease_pool():
-        box = Quartz.CGPDFPageGetBoxRect(page, Quartz.kCGPDFCropBox).size
-        size = (box.width, box.height)
-        if Quartz.CGPDFPageGetRotationAngle(page) % 180:
-            size = size[::-1]
-        scale = min(DPI / 72, math.sqrt(max_bytes / 4 / (size[0] * size[1])))
-        width, height = (max(1, int(side * scale)) for side in size)
-        context = _canvas(width, height)
-        Quartz.CGContextSaveGState(context)
-        Quartz.CGContextScaleCTM(context, width / size[0], height / size[1])
-        Quartz.CGContextConcatCTM(context, Quartz.CGPDFPageGetDrawingTransform(
-            page, Quartz.kCGPDFCropBox, Quartz.CGRectMake(0, 0, *size), 0, True))
-        Quartz.CGContextDrawPDFPage(context, page)
-        Quartz.CGContextRestoreGState(context)
+        context = draw_page(pdf, number, max_bytes)
+        width, height = Quartz.CGBitmapContextGetWidth(context), Quartz.CGBitmapContextGetHeight(context)
         enlarged = max(1.0, max(width, height) / scan_px) if scan_px else 1.0
         return _recognise(context, height / enlarged, budget)
 
 
-def read_image(path: Path, width: int, height: int, orientation: int, budget: tables.Budget) -> Scan:
-    """OCR an image file whose size and EXIF orientation the caller has already checked."""
+def draw_image(path: Path, width: int, height: int, orientation: int):
+    """An image file, turned upright. The caller has already checked its size and EXIF orientation."""
     source = Quartz.CGImageSourceCreateWithURL(NSURL.fileURLWithPath_(str(path)), None)
     image = Quartz.CGImageSourceCreateImageAtIndex(source, 0, None) if source else None
     if image is None:
@@ -121,7 +128,20 @@ def read_image(path: Path, width: int, height: int, orientation: int, budget: ta
         Quartz.CGContextConcatCTM(context, Quartz.CGAffineTransformMake(*_UPRIGHT[orientation](width, height)))
     Quartz.CGContextDrawImage(context, Quartz.CGRectMake(0, 0, width, height), image)
     Quartz.CGContextRestoreGState(context)
-    return _recognise(context, upright[1], budget)
+    return context
+
+
+def read_image(path: Path, width: int, height: int, orientation: int, budget: tables.Budget) -> Scan:
+    context = draw_image(path, width, height, orientation)
+    return _recognise(context, Quartz.CGBitmapContextGetHeight(context), budget)
+
+
+def to_pil(context):
+    from PIL import Image
+    image = Quartz.CGBitmapContextCreateImage(context)
+    size = Quartz.CGImageGetWidth(image), Quartz.CGImageGetHeight(image)
+    return Image.frombuffer("RGB", size, Quartz.CGDataProviderCopyData(Quartz.CGImageGetDataProvider(image)),
+                            "raw", "RGBX", Quartz.CGImageGetBytesPerRow(image), 1)
 
 
 def _dark_runs(grey) -> list[tuple[int, int, int]]:
@@ -167,10 +187,8 @@ def _take_grids(context, budget: tables.Budget) -> tuple[list[list[tuple]], obje
     A picture without such a table is left as it is.
     """
     from PIL import Image, ImageDraw
-    image = Quartz.CGBitmapContextCreateImage(context)
-    width, height = Quartz.CGImageGetWidth(image), Quartz.CGImageGetHeight(image)
-    grey = Image.frombuffer("RGB", (width, height), Quartz.CGDataProviderCopyData(Quartz.CGImageGetDataProvider(image)),
-                            "raw", "RGBX", Quartz.CGImageGetBytesPerRow(image), 1).convert("L")
+    grey = to_pil(context).convert("L")
+    width, height = grey.size
     step = 2 if min(width, height) > 1500 else 1  # half the size is enough for large pictures, and four times as fast
     near = tables.SNAP * width
     lines, grids, in_time = {}, [], True

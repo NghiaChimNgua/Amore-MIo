@@ -21,6 +21,9 @@ from orchestra.database import InvalidTransition, Store
 log = logging.getLogger(__name__)
 DECISIONS = {"accept": "COMPLETED", "retry": "PENDING", "cancel": "CANCELLED"}
 SOURCED, UNVERIFIED, UNSUPPORTED = "sourced", "unverified", "unsupported"
+# A model read the value from a picture, and nothing on this Mac can compare the two.
+READ_FROM_PICTURE = {"source_type": "document", "state": UNVERIFIED, "problem": None, "unit_id": None,
+                     "source_task_id": None}
 
 
 # --- the check -------------------------------------------------------------------
@@ -98,11 +101,13 @@ def _trace(task: dict, units: list[dict] | None, earlier: list[tuple[dict, list[
 def check(store: Store, task: dict) -> tuple[list[dict], list[dict], list[str]]:
     """Compare a result with what the task was given. Returns its findings, its evidence and the problems."""
     preview_id = gate.for_task(store, task["id"])
-    units = gate.sent_units(store, preview_id) if preview_id else None
+    from_picture = preview_id is not None and gate.picture_source(store, preview_id) is not None
+    units = gate.sent_units(store, preview_id) if preview_id and not from_picture else None
     known = {}
     earlier = [(d, _sourced_quotes(store, d["id"], known)) for d in store.dependency_results(task["id"])]
     result = task["result"]
-    evidence = [e | {"number": n} | _trace(task, units, earlier, e) for n, e in enumerate(result["evidence"], 1)]
+    evidence = [e | {"number": n} | (READ_FROM_PICTURE if from_picture else _trace(task, units, earlier, e))
+                for n, e in enumerate(result["evidence"], 1)]
     problems = [f"evidence {e['number']} {e['problem']}" for e in evidence if e["problem"]]
     findings = []
     for n, text in enumerate(result["findings"], 1):
