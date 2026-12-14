@@ -32,7 +32,6 @@ WIDTH, HEIGHT, FINE = 1200, 720, 2  # drawn at twice the size, then made smaller
 LEFT, RIGHT, TOP, BOTTOM = 110, 1160, 100, 620
 ARIAL = "/System/Library/Fonts/Supplemental/Arial.ttf"
 COLORS = ((58, 110, 190), (225, 135, 45), (80, 160, 95), (170, 80, 150), (140, 140, 140), (200, 70, 70))
-PARTS = ("whisker_low", "q1", "q3", "whisker_high")
 SUBJECTS = (("Downtime by machine", "hours", ["M1", "M2", "M3", "M4", "M5", "M6"], ["Plant A", "Plant B", "Plant C"]),
             ("Giá cước theo tuyến", "triệu đồng", ["Hà Nội", "Đà Nẵng", "Cần Thơ", "Hải Phòng", "Huế", "Vinh"],
              ["Đường bộ", "Đường biển", "Đường sắt"]),
@@ -244,8 +243,8 @@ def score(truth: dict, span: float, answered: list[dict]) -> tuple[dict, list[fl
                 out["estimated_close"] += abs(value - w["value"]) <= reach
             if w["box"]:
                 marks = w["box"]["outliers"]
-                out["box_parts"] += len(PARTS)
-                out["box_parts_close"] += sum(box.get(k) is not None and abs(box[k] - w["box"][k]) <= reach for k in PARTS)
+                out["box_parts"] += len(chart_reader.BOX_PARTS)
+                out["box_parts_close"] += sum(box.get(k) is not None and abs(box[k] - w["box"][k]) <= reach for k in chart_reader.BOX_PARTS)
             read = [v for v in box.get("outliers") or [] if v is not None]
             found = _pairs(marks, read, reach)
             out.update(outliers=len(marks), outliers_found=found, outliers_omitted=len(marks) - found, outliers_invented=len(read) - found)

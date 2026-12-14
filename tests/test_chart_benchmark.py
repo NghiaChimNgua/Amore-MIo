@@ -66,6 +66,11 @@ def test_outliers_are_matched_one_to_one(outliers, found, omitted, invented):
     assert (counts["outliers_found"], counts["outliers_omitted"], counts["outliers_invented"]) == (found, omitted, invented)
 
 
+@pytest.mark.parametrize("want, have, found", [([60, 63], [61.5], 1), ([60], [59, 61], 1), ([60, 63], [61.5, 64], 2), ([], [1], 0)])
+def test_one_mark_is_used_for_one_pair_only(want, have, found):
+    assert bench._pairs(want, have, 2) == found
+
+
 def test_a_box_that_is_left_out_loses_its_parts_and_outliers():
     for missing in (None, {}):
         counts, _ = changed(0, 0, box=missing)
@@ -134,6 +139,14 @@ def test_the_known_answer_is_really_in_the_picture(made):
             assert all(o < b["q1"] - reach or o > b["q3"] + reach for o in b["outliers"])
             assert b["q1"] - reach <= b["whisker_low"] and b["whisker_high"] <= b["q3"] + reach
     assert boxes >= 50
+
+
+def test_the_answer_format_has_a_place_for_everything_that_is_known(made):
+    """The baseline of 2026-12-14 lost all outliers, box ends and whiskers here."""
+    for c in made:
+        counts, errors = bench.score(c.truth, c.span, bench.perfect(c))
+        assert all(counts[got] == counts[total] for got, total in bench.TOTALS.items() if got != "outliers_omitted"), c.name
+        assert not (counts["outliers_omitted"] or counts["outliers_invented"] or counts["points_invented"] or any(errors))
 
 
 # --- the command -------------------------------------------------------------------
