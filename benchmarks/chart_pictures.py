@@ -6,6 +6,7 @@ It draws charts whose values are known, and scores answers against them. No prov
   is lost then is lost by the answer format, whichever model reads the picture. It says nothing about DeepSeek.
 - `--pictures DIR` writes the pictures. `--answers DIR` scores real answers to them: one file NAME.json for each
   picture, with the record of its task. Only the owner can get those, through the approval of every picture.
+- `--small` uses four box plots instead of the 30 charts, and counts exact numbers, errors and omissions apart.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from math import cos, radians, sin
 from pathlib import Path
-from statistics import median
+from statistics import mean, median
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -49,26 +50,30 @@ class Chart:
 
 # --- what is drawn -----------------------------------------------------------------
 
-def _box(rng: random.Random, span: float, marks: int) -> tuple[float, dict]:
-    """Median and box with the usual rule: whiskers within 1.5 box lengths, outliers beyond."""
-    middle = rng.uniform(.3, .5)
-    q1, q3 = middle - rng.uniform(.03, .07), middle + rng.uniform(.03, .07)
+def _box(rng: random.Random, span: float, marks: int, whole: bool) -> tuple[float, dict]:
+    """Median and box with the usual rule: whiskers within 1.5 box lengths, outliers beyond. `whole`: every number is on a
+    whole percent of the axis."""
+    def at(share: float) -> float:
+        return round(share, 2) if whole else share
+    middle = at(rng.uniform(.3, .5))
+    q1, q3 = at(middle - rng.uniform(.03, .07)), at(middle + rng.uniform(.03, .07))
     reach = 1.5 * (q3 - q1)
-    low, high = q1 - reach * rng.uniform(.5, .9), q3 + reach * rng.uniform(.5, .9)
+    low, high = at(q1 - reach * rng.uniform(.5, .9)), at(q3 + reach * rng.uniform(.5, .9))
     free = [v / 100 for v in range(2, 98, 3) if v / 100 < q1 - reach - .02 or v / 100 > q3 + reach + .02]
-    outliers = sorted(v + rng.uniform(-.004, .004) for v in rng.sample(free, min(marks, len(free))))
+    outliers = sorted(at(v + rng.uniform(-.004, .004)) for v in rng.sample(free, min(marks, len(free))))
     middle, low, q1, q3, high, *outliers = (round(v * span, 3) for v in (middle, low, q1, q3, high, *outliers))
     return middle, {"whisker_low": low, "q1": q1, "q3": q3, "whisker_high": high, "outliers": outliers}
 
 
-def _truth(rng: random.Random, kind: str, n: int, names: int, basis: str, span: float, marks: int | None) -> dict:
+def _truth(rng: random.Random, kind: str, n: int, names: int, basis: str, span: float, marks: int | None,
+           whole: bool = False) -> dict:
     title, unit, categories, series = SUBJECTS[n % len(SUBJECTS)]
     categories = categories[:4 if names > 1 or kind == "pie" else 6]
     comma = n % 3 == 1  # the Vietnamese way to write 12.5
 
     def point(category: str, share: float | None = None) -> dict:
         if kind == "box plot":
-            value, box = _box(rng, span, rng.randint(1, marks) if marks else 0)
+            value, box = _box(rng, span, rng.randint(0 if whole else 1, marks) if marks else 0, whole)
         else:
             value, box = share or round(rng.uniform(.1, .95) * span, 1), None
         label = f"{value:.1f}".replace(".", "," if comma else ".") if basis == "printed" else None
@@ -148,7 +153,7 @@ def _draw(truth: dict, span: float, small: bool, slices: list[float]) -> Image.I
                 shape(pen.ellipse, x - 5, top - 5, x + 5, top + 5, fill=COLORS[s])
                 before = (x, top)
             if p["label"]:
-                labels.append((x, top - 18, p["label"]))
+                labels.append((x + half + 24, top, p["label"]) if p["box"] else (x, top - 18, p["label"]))
     for label in labels:  # last, so that no line crosses a number
         text(*label, 18, stroke_width=4 * FINE, stroke_fill="white")
     return image.resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
@@ -182,6 +187,22 @@ def charts() -> list[Chart]:
     return made
 
 
+# (file name, case, series, basis of the medians, length of the axis, small marks)
+SMALL = (("small-1", "two series", 2, "estimated", 100, False),
+         ("small-2", "one series, printed medians", 1, "printed", 50, False),
+         ("small-3", "three series", 3, "estimated", 200, False),
+         ("small-4", "two series, small marks", 2, "estimated", 10, True))
+
+
+def small() -> list[Chart]:
+    """Four box plots for real calls. A careful reader can hit their numbers, because each is on a whole percent of the axis."""
+    made = []
+    for n, (file, case, names, basis, span, little) in enumerate(SMALL):
+        truth = _truth(random.Random(f"{SEED} {file}"), "box plot", n, names, basis, span, 5, whole=True)
+        made.append(Chart(file, case, truth, span, _draw(truth, span, little, [])))
+    return made
+
+
 def digest(made: list[Chart]) -> str:
     total = hashlib.sha256()
     for c in made:
@@ -191,12 +212,12 @@ def digest(made: list[Chart]) -> str:
 
 # --- scoring -----------------------------------------------------------------------
 
-def _pairs(want: list[float], have: list[float], reach: float) -> int:
-    """How many can be paired one to one, with at most `reach` between the two of a pair."""
-    want, have, found = sorted(want), sorted(have), 0
+def _pairs(want: list[float], have: list[float], reach: float) -> list[float]:
+    """As many pairs as possible, one to one, with at most `reach` between the two of a pair: the distance in each."""
+    want, have, found = sorted(want), sorted(have), []
     while want and have:
         if abs(want[0] - have[0]) <= reach:
-            found, want, have = found + 1, want[1:], have[1:]
+            found, want, have = [*found, abs(want[0] - have[0])], want[1:], have[1:]
         elif want[0] < have[0]:
             want = want[1:]
         else:
@@ -204,19 +225,16 @@ def _pairs(want: list[float], have: list[float], reach: float) -> int:
     return found
 
 
-def score(truth: dict, span: float, answered: list[dict]) -> tuple[dict, list[float]]:
-    """Counts for one chart, and the error of each estimated value as a share of the value axis. Only the first chart of an
-    answer counts. A series with another name is compared with the one that is left at its place."""
-    out = Counter({k: 0 for k in ("charts", "charts_answered", "series", "series_right", "categories", "categories_right", "printed",
-                                  "printed_right", "estimated", "estimated_close", "unreadable", "unreadable_admitted", "box_parts",
-                                  "box_parts_close", "outliers", "outliers_found", "outliers_omitted", "outliers_invented", "points_invented")})
-    errors, reach = [], CLOSE * span + 1e-9
-    have = list(answered[0]["series"]) if answered else []
-    out.update(charts=1, charts_answered=bool(answered))
+def _name(value: str | None) -> str:
+    return one_line(value or "")
 
-    def name(value: str | None) -> str:
-        return one_line(value or "")
-    matched = [next((h for h in have if name(h.get("name")) == name(s["name"])), None) for s in truth["series"]]
+
+def _matched(truth: dict, answered: list[dict]) -> tuple[Counter, list[tuple[dict, dict]]]:
+    """Counts of the names, and each known point with the one of the answer that belongs to it, or {}. Only the first chart of
+    an answer counts. A series with another name is compared with the one that is left at its place."""
+    out, pairs = Counter(), []
+    have = list(answered[0]["series"]) if answered else []
+    matched = [next((h for h in have if _name(h.get("name")) == _name(s["name"])), None) for s in truth["series"]]
     out.update(series=len(matched), series_right=sum(m is not None for m in matched))
     left = [h for h in have if not any(h is m for m in matched)]
     matched = [m if m is not None else left.pop(0) if left else {"points": []} for m in matched]
@@ -224,31 +242,75 @@ def score(truth: dict, span: float, answered: list[dict]) -> tuple[dict, list[fl
     for want, got in zip(truth["series"], matched):
         points = {}
         for p in got["points"]:
-            if name(p["category"]) in points or name(p["category"]) not in {name(w["category"]) for w in want["points"]}:
+            if _name(p["category"]) in points or _name(p["category"]) not in {_name(w["category"]) for w in want["points"]}:
                 out["points_invented"] += p.get("value") is not None
             else:
-                points[name(p["category"])] = p
-        for w in want["points"]:
-            p = points.get(name(w["category"]), {})
-            value, box, marks = p.get("value"), p.get("box") or {}, []
-            out.update(categories=1, categories_right=bool(p))
-            out[w["basis"]] += 1
-            if w["basis"] == "printed":
-                out["printed_right"] += value == w["value"] and name(p.get("label")) == w["label"]
-            elif w["basis"] == "unreadable":
-                out["unreadable_admitted"] += bool(p) and value is None
-                out["points_invented"] += value is not None
-            elif value is not None:
-                errors.append(abs(value - w["value"]) / span)
-                out["estimated_close"] += abs(value - w["value"]) <= reach
-            if w["box"]:
-                marks = w["box"]["outliers"]
-                out["box_parts"] += len(chart_reader.BOX_PARTS)
-                out["box_parts_close"] += sum(box.get(k) is not None and abs(box[k] - w["box"][k]) <= reach for k in chart_reader.BOX_PARTS)
-            read = [v for v in box.get("outliers") or [] if v is not None]
-            found = _pairs(marks, read, reach)
-            out.update(outliers=len(marks), outliers_found=found, outliers_omitted=len(marks) - found, outliers_invented=len(read) - found)
+                points[_name(p["category"])] = p
+        pairs += [(w, points.get(_name(w["category"]), {})) for w in want["points"]]
+    out.update(categories=len(pairs), categories_right=sum(bool(p) for _, p in pairs))
+    return out, pairs
+
+
+def score(truth: dict, span: float, answered: list[dict]) -> tuple[dict, list[float]]:
+    """Counts for one chart, and the error of each estimated value as a share of the value axis."""
+    out = Counter({k: 0 for k in ("charts", "charts_answered", "series", "series_right", "categories", "categories_right", "printed",
+                                  "printed_right", "estimated", "estimated_close", "unreadable", "unreadable_admitted", "box_parts",
+                                  "box_parts_close", "outliers", "outliers_found", "outliers_omitted", "outliers_invented", "points_invented")})
+    errors, reach = [], CLOSE * span + 1e-9
+    names, pairs = _matched(truth, answered)
+    out.update(names, charts=1, charts_answered=bool(answered))
+    for w, p in pairs:
+        value, box, marks = p.get("value"), p.get("box") or {}, []
+        out[w["basis"]] += 1
+        if w["basis"] == "printed":
+            out["printed_right"] += value == w["value"] and _name(p.get("label")) == w["label"]
+        elif w["basis"] == "unreadable":
+            out["unreadable_admitted"] += bool(p) and value is None
+            out["points_invented"] += value is not None
+        elif value is not None:
+            errors.append(abs(value - w["value"]) / span)
+            out["estimated_close"] += abs(value - w["value"]) <= reach
+        if w["box"]:
+            marks = w["box"]["outliers"]
+            out["box_parts"] += len(chart_reader.BOX_PARTS)
+            out["box_parts_close"] += sum(box.get(k) is not None and abs(box[k] - w["box"][k]) <= reach for k in chart_reader.BOX_PARTS)
+        read = [v for v in box.get("outliers") or [] if v is not None]
+        found = len(_pairs(marks, read, reach))
+        out.update(outliers=len(marks), outliers_found=found, outliers_omitted=len(marks) - found, outliers_invented=len(read) - found)
     return dict(out), errors
+
+
+def detail(truth: dict, span: float, answered: list[dict]) -> dict[str, dict]:
+    """Each part of the box plots of one chart: how many are known, exactly right and left out, and the error of every number
+    that was read, as a share of the value axis.
+
+    An outlier is compared with a mark of the answer within CLOSE, so a larger error cannot show up as an error. Without such
+    a mark it is misread if the answer has another mark to spare for this box, and left out if not."""
+    rows = {k: {"known": 0, "exact": 0, "omitted": 0, "misread": 0, "invented": 0, "errors": []} for k in (
+        "title", "unit", "series name", "category", "median, printed", "median, estimated", *chart_reader.BOX_PARTS, "outliers")}
+    names, pairs = _matched(truth, answered)
+    for k in ("title", "unit"):
+        told = answered[0].get(k) if answered else None
+        rows[k].update(known=1, exact=int(_name(told) == _name(truth[k])), omitted=int(told is None))
+    for k, count in (("series name", "series"), ("category", "categories")):
+        rows[k].update(known=names[count], exact=names[f"{count}_right"])
+    for w, p in pairs:
+        box, printed = p.get("box") or {}, w["basis"] == "printed"
+        known = {f"median, {w['basis']}": (w["value"], p.get("value")), **{k: (w["box"][k], box.get(k)) for k in chart_reader.BOX_PARTS}}
+        for k, (value, read) in known.items():
+            rows[k]["known"] += 1
+            if read is None:
+                rows[k]["omitted"] += 1
+            else:
+                rows[k]["errors"].append(abs(read - value) / span)
+                rows[k]["exact"] += read == value and (not (printed and k.startswith("median")) or _name(p.get("label")) == w["label"])
+        marks, read = w["box"]["outliers"], [v for v in box.get("outliers") or [] if v is not None]
+        off = _pairs(marks, read, CLOSE * span + 1e-9)
+        misread = min(len(marks), len(read)) - len(off)
+        for k, more in (("known", len(marks)), ("exact", off.count(0)), ("omitted", len(marks) - len(off) - misread),
+                        ("misread", misread), ("invented", len(read) - len(off) - misread), ("errors", [v / span for v in off])):
+            rows["outliers"][k] += more
+    return rows
 
 
 def _asked(known: object, form: object) -> object:
@@ -292,6 +354,18 @@ def report(scored: list[tuple[Chart, dict, list[float]]]) -> str:
     return "\n".join(rows)
 
 
+def table(details: list[dict[str, dict]]) -> str:
+    """The sum of several charts. `omitted`: no number in the answer."""
+    lines = [f"{'part':18}  known  exact  omitted  misread  invented  mean, median and largest error in % of the axis"]
+    for part in details[0]:
+        rows = [d[part] for d in details]
+        counts = [sum(r[k] for r in rows) for k in ("known", "exact", "omitted", "misread", "invented")]
+        errors = [e for r in rows for e in r["errors"]]
+        off = f"{mean(errors):.2%}  {median(errors):.2%}  {max(errors):.1%}" if errors else ""
+        lines.append("{:18}  {:5}  {:5}  {:7}  {:7}  {:8}  {}".format(part, *counts, off).rstrip())
+    return "\n".join(lines)
+
+
 def _saved(folder: Path, made: list[Chart]) -> list[tuple[Chart, list[dict]]]:
     out = []
     for chart in made:
@@ -312,8 +386,9 @@ def main(argv: list[str] | None = None) -> int:
     chosen = parser.add_mutually_exclusive_group()
     chosen.add_argument("--pictures", type=Path, metavar="DIR", help="write the pictures to this folder")
     chosen.add_argument("--answers", type=Path, metavar="DIR", help="score the saved answers in this folder")
+    parser.add_argument("--small", action="store_true", help="four box plots, with exact numbers, errors and omissions apart")
     args = parser.parse_args(argv)
-    made = charts()
+    made = small() if args.small else charts()
     if args.pictures:
         for chart in made:
             chart.picture.save(args.pictures / f"{chart.name}.png")
@@ -330,6 +405,8 @@ def main(argv: list[str] | None = None) -> int:
         answers = [(chart, perfect(chart)) for chart in made]
         print(f"A reader without mistakes, {len(made)} charts: what the answer format keeps. This says nothing about DeepSeek.")
     print(report([(chart, *score(chart.truth, chart.span, answer)) for chart, answer in answers]))
+    if args.small:
+        print(table([detail(chart.truth, chart.span, answer) for chart, answer in answers]))
     print(f"An estimated value or outlier is close within {CLOSE:.0%} of the value axis. Inputs {digest(made)[:12]}, 0 provider calls.")
     return 0
 
