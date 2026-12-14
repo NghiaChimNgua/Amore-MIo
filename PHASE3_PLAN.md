@@ -8,7 +8,7 @@
 | 3.0 Data and cost gates | Built, reviewed and committed (`11fbe04`). Tested with synthetic files and mock providers only. The owner set the document limits and the daily provider caps on 2026-12-13. In force: the production server runs with the gate and the caps on schema v7 |
 | 3.2 Scanned documents and images (OCR) | Built, reviewed and committed (`39555e9`). One live smoke import worked; 33 of its 196 regions need a check against the original |
 | 3.3 Complex tables, charts and analysis handoff | Local part built, reviewed and committed (`f85b1e6`, with the review fixes `0bcd73f` and `8f701e8`). Tested with generated and public sample files only. Charts that exist only as a picture: 3.4 |
-| 3.4 Charts that exist only as a picture | Built, merged (`e61110d`) and loaded by the production server. Tested with generated pictures and a mock provider, and with one live smoke call, which completed on its first attempt. The accuracy of its answers is unverified |
+| 3.4 Charts that exist only as a picture | Built, merged (`e61110d`) and loaded by the production server. Tested with generated pictures and a mock provider, and with one live smoke call, which completed on its first attempt. Since then the answer has a place for the box ends, whiskers and outliers of box plots; this part is not merged or deployed. The accuracy of its answers is unverified |
 
 ## Goal
 
@@ -238,6 +238,7 @@ Done:
 - [x] **Every finding from a picture is `unverified`.** Nothing on this Mac can compare the value with the picture. It does not become a part of the document either, so a later task cannot quote it as a source.
 - [x] No migration. `document_previews.parts` holds a JSON object for a picture and a list for text. The code from before refuses a picture request and sends nothing.
 - [x] To switch it off, remove the `vision` block from `config/models.yaml`.
+- [x] **Box plots** (added after the first live call): `value` is the median, and `box` holds both box ends, both whisker ends and one number for each outlier. The finding shows them. A box that the answer leaves out is named as not reported, and is no reason for another paid call. Every box plot result says how many outliers the model reported, so that the owner can count the marks.
 
 **The route.** DeepSeek's own pages, checked on 2026-12-14:
 
@@ -256,9 +257,38 @@ Two other routes do not fit the gate. Claude Desktop does not show which model i
 - A call with 2,000 input and 4,000 answer tokens would cost about $0.005. The one real call so far used 1,011 input and 6,207 answer tokens and has a recorded cost of $0.0078 (CNY 0.0529). One call does not show how long answers usually are.
 - Pictures are reduced to 1300 × 1300 pixels in total before the owner sees them, because DeepSeek would do it anyway. Sending more would add bytes and no detail.
 
+**What the benchmark shows.** `uv run python -m benchmarks.chart_pictures` draws 30 charts with known values: 12 box plots (78 boxes, 186 outliers), 6 bar, 6 line and 6 pie charts, in English and Vietnamese. It scores a reader that makes no mistake and fills in every field that the prompt asks for, through the real check and conversion. What is lost then is lost by the answer format, whichever model reads the picture.
+
+| Kept by the answer format | Before | After |
+|---|---|---|
+| Series names | 42 of 42 | 42 of 42 |
+| Categories | 198 of 198 | 198 of 198 |
+| Printed values, with their text | 48 of 48 | 48 of 48 |
+| Estimated values: 78 medians, 60 bars and line points | 138 of 138 | 138 of 138 |
+| Values that cannot be read, reported as such | 12 of 12 | 12 of 12 |
+| Box ends and whisker ends | **0 of 312** | 312 of 312 |
+| Outliers | **0 of 186** | 186 of 186 |
+| Omitted outliers | **186 of 186** | 0 of 186 |
+
+- **This is not the accuracy of DeepSeek.** It shows that the old format lost every outlier even with a perfect reader, and that the new one has a place for each. Whether the model fills it in has not been measured. A free note could hold an outlier before, and the one live answer had one there, but nothing can check or count a note.
+- Scoring: a printed value needs the same number and the same text. An estimated value, box end, whisker end or outlier is close within 2% of the value axis. Each outlier of an answer is used for one mark only; what is left over counts as invented. Names, values and outliers are counted apart, so one wrong name does not lower the others.
+- The baseline is the result at commit `e3e6e92`, on the same inputs (`e376accfefec`).
+- The fixed text grew from 1,733 to 2,558 bytes. The most that one attempt can cost rose from $0.0784 to $0.0786. The gate, the limits and the caps did not change.
+- **A picture request that was approved before this change and not sent yet is refused**, because the fixed text is part of the approval. It needs a new preview.
+
+**To measure the model**, real calls are needed, and only the owner can approve them:
+
+1. `uv run python -m benchmarks.chart_pictures --pictures DIR` writes the pictures.
+2. Send each one like any other picture: import, preview, approval, send. All 30 can cost $2.36 (CNY 16) at most with one attempt each, and the 12 box plots $0.94 (CNY 6.4). At the cost of the one call so far it would be about $0.23 and $0.09.
+3. Save the record of each task (`get_task`) as `DIR/NAME.json`, with the name of its picture, and run the command with `--answers DIR`.
+
+A comparison of the old and the new text needs the box plots once with each version.
+
 Known limits:
 
 - [ ] **The accuracy is unverified.** In the one live smoke call, a visual comparison found the estimated medians broadly close, but the answer omitted most visible outliers. That is not an accuracy test. Compare the values with the picture, above all the estimated ones, and look for what the answer leaves out.
+- [ ] An answer can still leave out an outlier and give an empty list. Nothing on this Mac can notice that; only the number of marks in the picture can.
+- [ ] Only the parts of a box plot have their own fields. Error bars, the mean mark in a box, violin plots and scatter plots do not.
 - [ ] Small print on a full page is lost when the page is reduced. Select only the chart.
 - [ ] Pictures inside Word, Excel and PowerPoint files cannot be selected. Export the page or slide as PDF or PNG and import that.
 - [ ] Claude does not see the page, so the owner has to say where the chart is. A wrong region costs a new preview, not a call.

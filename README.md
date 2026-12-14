@@ -2,7 +2,7 @@
 
 A personal multi-agent research runtime for macOS. Claude Opus conducts. DeepSeek workers execute delegated tasks. A local Python runtime keeps every project, task, result, token count and cost in SQLite, independent of any chat history.
 
-**Status: Phases 1–2 (core infrastructure, agent orchestration), Phase 3.1 (local document import and extraction), Phase 3.2 (local OCR), Phase 3.3 (local extraction of tables and charts), Phase 3.4 (charts that exist only as a picture), Phase 3.0 (approval for document text, and hard daily spend caps for every billable call), Phase 4 (evidence registry and quality gate), Phase 5 (cost tuning: DeepSeek's off-peak rate), Phase 6 (local dashboard, without a start at login) and Phase 7 (offline benchmarks of the local parts).** Working today: persistent storage, both provider adapters, the Claude Desktop MCP server, mode switching, Keychain secrets, health checks, plans with task dependencies, a parallel worker pool with retry and crash recovery, the api-mode conductor, the CLI, local import and text extraction for PDF, DOCX, XLSX and PPTX, local OCR for scanned PDF pages, JPEG and PNG, tables with rows and columns from PDFs and scans, chart values from Office files, chart values from a picture that you approve (one live smoke test so far; accuracy unverified), a local check of the evidence for every finding, a read-only status page in the browser, offline benchmarks, and 691 offline tests.
+**Status: Phases 1–2 (core infrastructure, agent orchestration), Phase 3.1 (local document import and extraction), Phase 3.2 (local OCR), Phase 3.3 (local extraction of tables and charts), Phase 3.4 (charts that exist only as a picture), Phase 3.0 (approval for document text, and hard daily spend caps for every billable call), Phase 4 (evidence registry and quality gate), Phase 5 (cost tuning: DeepSeek's off-peak rate), Phase 6 (local dashboard, without a start at login) and Phase 7 (offline benchmarks of the local parts).** Working today: persistent storage, both provider adapters, the Claude Desktop MCP server, mode switching, Keychain secrets, health checks, plans with task dependencies, a parallel worker pool with retry and crash recovery, the api-mode conductor, the CLI, local import and text extraction for PDF, DOCX, XLSX and PPTX, local OCR for scanned PDF pages, JPEG and PNG, tables with rows and columns from PDFs and scans, chart values from Office files, chart values from a picture that you approve (one live smoke test so far; accuracy unverified), a local check of the evidence for every finding, a read-only status page in the browser, offline benchmarks, and 733 offline tests.
 
 ## Requirements
 
@@ -234,7 +234,8 @@ Priority for document work: 80% quality and speed, 20% cost. Tasks use the full 
 3. Ask Claude to send it.
 
 - Only that region goes to DeepSeek, with a fixed text: no file name and no other part of the page. The same limits and the same daily cap apply. One attempt can cost $0.08 at most.
-- Each value is marked as `printed`, `estimated` or `unreadable`, and every finding is `unverified`. **Compare the values with the picture.** One picture has been sent in a live smoke test. The call completed on its first attempt, but the answer omitted most visible outliers. The accuracy is unverified.
+- Each value is marked as `printed`, `estimated` or `unreadable`, and every finding is `unverified`. **Compare the values with the picture.** One picture has been sent in a live smoke test. The call completed on its first attempt, but the answer omitted most visible outliers. The answer had no field for them; now it has, but this has not been tried with a real call. The accuracy is unverified.
+- For a box plot, the result gives the median, the box, the whiskers and every outlier that the model reported. Count the marks in the picture: a model can miss some.
 - `PHASE3_PLAN.md` section 3.4 has the rules, the cost assumptions and the limits.
 
 ## API mode: one command
@@ -269,7 +270,7 @@ Back up by copying `storage/` while no `orchestra` process is writing.
 ## Tests
 
 ```bash
-uv run pytest                 # 691 offline tests, no network, no cost
+uv run pytest                 # 733 offline tests, no network, no cost
 uv run pytest -m live         # real DeepSeek and Claude calls (a few cents); needs keys
 ```
 
@@ -280,11 +281,12 @@ Layout: unit tests in `tests/`, the real MCP server over stdio in `tests/integra
 ```bash
 uv run python -m benchmarks                   # about 2 minutes, stops by itself after 5
 uv run python -m benchmarks --out result.json # also keep the result
+uv run python -m benchmarks.chart_pictures    # what the answer format for chart pictures keeps
 ```
 
 Measures how exactly and how fast this Mac reads text, scans, tables and stored chart values, and whether the evidence check holds false quotes. It makes its own files, works in a temporary folder, calls no provider and does not open your database.
 
-`PHASE7_PLAN.md` says what each number means, what the results of 2026-12-14 were, and what they do not establish: they come from clean, made-up pages, so real documents can be worse, and they say nothing about the answers of DeepSeek or Claude. Compare two results only when both show the same `inputs_sha256`.
+`PHASE7_PLAN.md` says what each number means, what the results of 2026-12-14 were, and what they do not establish: they come from clean, made-up pages, so real documents can be worse, and they say nothing about the answers of DeepSeek or Claude. Compare two results only when both show the same `inputs_sha256`. The last command also writes its 30 generated charts and scores real answers to them; `PHASE3_PLAN.md` section 3.4 says how, and why its own result is not the accuracy of DeepSeek.
 
 ## Project layout
 

@@ -691,3 +691,35 @@ The text above describes the state before PR #13 was merged into `main` as `e611
 - This shows that DeepSeek accepts the request as it is built, and that the answer passes the check of its form.
 - A visual comparison with the picture found the estimated medians broadly close, but the answer omitted most visible outliers.
 - **The accuracy stays unverified.** This was one call and no measurement. It is not an accuracy pass.
+
+## 2026-12-14 — Phase 3.4: a benchmark for chart pictures, and a place for outliers
+
+Built on the branch `phase3.4-chart-accuracy-20261214`, which starts at `main` (`1a8844a`). No change to the approval gate, the limits, the caps, the settings, the database schema, the MCP tools or the dependencies. Not merged and not deployed.
+
+### Measured first
+
+- `benchmarks/chart_pictures.py` draws 30 charts with known values and scores answers to them. Commit `e3e6e92` holds it without any change to the product.
+- Baseline, with a reader that makes no mistake: names, categories, printed and estimated values are all kept. Of the 12 box plots, 0 of 186 outliers and 0 of 312 box ends and whisker ends are kept. The answer had one number for each point and no field for anything else.
+- The live smoke test fits this: the medians were there and most outliers were not.
+
+### Built
+
+- `orchestra/agents/chart_reader.py`: each point of a box plot has a `box` with both box ends, both whisker ends and the outliers. The fixed text explains how to read them. The finding shows them, and every box plot result says how many outliers the model reported and asks for a count of the marks.
+- A box that is left out is shown as not reported. It does not cause another paid call. A box in the wrong form does, like any other malformed answer.
+- With the same 30 charts the format now keeps 186 of 186 outliers and 312 of 312 box ends and whisker ends. Nothing else changed.
+
+### Decisions
+
+- Only the answer format was changed, because that is what the baseline shows. Whether the model reads outliers correctly is a different question and is still open.
+- No rule compares the numbers of a box with each other. A wrong order could have been shown as a warning, but no measurement says that it happens.
+- The maximum cost of one attempt rose from $0.0784 to $0.0786, because the fixed text is 825 bytes longer. A picture request approved before this change and not sent yet needs a new preview.
+
+### Checks (commands and results)
+
+Everything ran in a separate copy of the repository with generated pictures and a mock provider. No provider was called. The production database was not opened.
+
+- `.venv/bin/python -B -m benchmarks.chart_pictures`, with every network operation denied: the results above. The baseline was produced again from its commit and was identical.
+- The tests of the scoring and of the new format were written first and failed. Ten parts were then undone one at a time. Nine were caught at once; for the tenth, one reported mark that covers two true ones, a test was added.
+- `.venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_chart_pictures.py tests/test_chart_benchmark.py`: 159 passed.
+- `.venv/bin/python -B -m pytest -v -p no:cacheprovider -o faulthandler_timeout=120`, the whole offline suite, with a limit of 10 minutes: 733 passed, 0 failed, 2 deselected (live tests), in 156 seconds. Only documentation changed after this run. An earlier full run had the same result; after it only the made-up subject of some charts was changed.
+- Not run: live, acceptance, recovery, mutation and stress tests. **The accuracy of DeepSeek was not measured, before or after.** That needs real calls, which only the owner can approve.

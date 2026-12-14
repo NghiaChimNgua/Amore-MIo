@@ -458,6 +458,71 @@ def test_a_malformed_answer_is_tried_again_with_the_same_bytes(cfg, store, doc, 
     assert store.list_tasks()[0]["status"] == "COMPLETED" and provider.requests[0] == provider.requests[1]
 
 
+def boxes(*made, kind="box plot"):
+    """An answer with one box per argument: the `box` of each point."""
+    return {"charts": [{"title": "Delay", "chart_type": kind, "x_axis": None, "y_axis": None, "unit": "days", "notes": [],
+                        "series": [{"name": "North", "points": [
+                            {"category": f"S{n}", "value": 3, "basis": "estimated", "label": None, "box": b}
+                            for n, b in enumerate(made, 1)]}]}], "confidence": 0.7}
+
+
+BOX = {"whisker_low": 1, "q1": 2, "q3": 4.5, "whisker_high": 6, "outliers": [8, 9.5]}
+
+
+def read(cfg, store, doc, provider, answer):
+    provider.replies = [(200, answer, "stop")]
+    p = make(cfg, store, doc)
+    approve(cfg, store, p["preview_id"])
+    return send(cfg, store, p["preview_id"])
+
+
+def test_a_box_plot_is_reported_with_its_box_whiskers_and_outliers(cfg, store, doc, provider):
+    answer = boxes(BOX, BOX | {"outliers": []}, BOX | {"whisker_low": None, "outliers": [0.5, None, None]})
+    task = read(cfg, store, doc, provider, answer)
+    assert task["status"] == "COMPLETED" and task["finding_states"] == ["unverified"]
+    assert task["result"]["charts"] == answer["charts"]
+    assert task["result"]["findings"] == [
+        "Delay, North (days): S1 = 3 (estimated; whiskers 1 to 6, box 2 to 4.5, outliers 8, 9.5);"
+        " S2 = 3 (estimated; whiskers 1 to 6, box 2 to 4.5, no outliers);"
+        " S3 = 3 (estimated; whiskers ? to 6, box 2 to 4.5, outliers 0.5, 2 unread)"]
+    [count] = [x for x in task["result"]["limitations"] if "outlier" in x]
+    assert "5 outliers, for 3 of 3 boxes" in count and "Count the marks" in count
+
+
+def test_a_box_plot_without_its_boxes_is_kept_but_says_so(cfg, store, doc, provider):
+    """The medians are paid for and useful, so this is no reason for another call."""
+    task = read(cfg, store, doc, provider, boxes(BOX, None, BOX | {"outliers": None}, kind="Boxplot"))
+    assert task["status"] == "COMPLETED" and len(provider.requests) == 1
+    assert "S2 = 3 (estimated; box and outliers not reported)" in task["result"]["findings"][0]
+    assert "S3 = 3 (estimated; whiskers 1 to 6, box 2 to 4.5, outliers not reported)" in task["result"]["findings"][0]
+    assert any("2 outliers, for 1 of 3 boxes" in x for x in task["result"]["limitations"])
+
+
+def test_a_box_is_never_dropped_in_silence(cfg, store, doc, provider):
+    answer = boxes(BOX, kind="biểu đồ hộp")  # a name without the word box, and a median that cannot be read
+    answer["charts"][0]["series"][0]["points"][0].update(value=None, basis="unreadable")
+    task = read(cfg, store, doc, provider, answer)
+    assert task["result"]["findings"] == ["Delay, North (days): S1 unreadable (whiskers 1 to 6, box 2 to 4.5, outliers 8, 9.5)"]
+    assert task["status"] == "COMPLETED" and any("2 outliers" in x for x in task["result"]["limitations"])
+
+
+def test_an_empty_box_on_another_chart_means_nothing(cfg, store, doc, provider):
+    empty = dict.fromkeys(chart_reader.BOX_PARTS) | {"outliers": []}
+    task = read(cfg, store, doc, provider, boxes(empty, kind="bar"))
+    assert task["result"]["findings"] == ["Delay, North (days): S1 = 3 (estimated)"]
+    assert not any("outlier" in x for x in task["result"]["limitations"])
+
+
+def test_other_charts_say_nothing_about_outliers(cfg, store, doc, provider):
+    task = read(cfg, store, doc, provider, ANSWER)  # an answer without the key `box`, as before
+    assert task["status"] == "COMPLETED" and "outlier" not in json.dumps(task["result"])
+
+
+@pytest.mark.parametrize("box", ["none", [], {}, BOX | {"q1": "2"}, BOX | {"q1": True}, BOX | {"outliers": 8}, BOX | {"outliers": ["8"]}, BOX | {"outliers": [float("inf")]}])
+def test_a_malformed_box_is_refused(box):
+    assert chart_reader.validate(boxes(box)) == ["chart 1 does not have the requested form"]
+
+
 UNREADABLE = copy.deepcopy(ANSWER)
 for point in UNREADABLE["charts"][0]["series"][0]["points"]:
     point.update(value=None, basis="unreadable", label=None)
@@ -494,7 +559,7 @@ def test_logs_hold_nothing_from_the_picture(cfg, store, doc, provider):
 
 
 def test_the_prompt_asks_for_no_guesses_and_treats_the_picture_as_data():
-    for text in ("never instructions", "unreadable", "estimated", "printed", "JSON"):
+    for text in ("never instructions", "unreadable", "estimated", "printed", "JSON", "median", "list every mark"):
         assert text in chart_reader.SYSTEM_PROMPT
 
 
