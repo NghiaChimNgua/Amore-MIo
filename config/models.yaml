@@ -14,6 +14,13 @@ worker:
   reasoning_effort: high   # none | low | high | max
   # max_tokens: unset, so DeepSeek's default applies (64K with thinking, 128K at max effort)
 
+# Reads the values of a chart that exists only as a picture, after the owner approved that picture. DeepSeek's only model
+# with image input (https://api-docs.deepseek.com/guides/vision, checked 2026-12-14). Remove this block to switch it off.
+vision:
+  provider: deepseek
+  model: deepseek-flash
+  reasoning_effort: high
+
 providers:
   anthropic:
     base_url: https://api.anthropic.com

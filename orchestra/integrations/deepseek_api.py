@@ -53,9 +53,10 @@ def _parse(data: dict) -> LLMResult:
     )
 
 
-def body(cfg: Config, *, system: str, prompt: str, json_output: bool = False, model: str | None = None) -> dict:
-    """The JSON body of one request."""
-    role = cfg.role("worker")
+def body(cfg: Config, *, system: str, prompt: str | list[dict], json_output: bool = False, model: str | None = None,
+         role: str = "worker") -> dict:
+    """The JSON body of one request. A prompt with a picture is a list of content parts."""
+    role = cfg.role(role)
     effort = role.get("reasoning_effort", "high")
     body = {
         "model": model or role["model"],

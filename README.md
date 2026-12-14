@@ -2,7 +2,7 @@
 
 A personal multi-agent research runtime for macOS. Claude Opus conducts. DeepSeek workers execute delegated tasks. A local Python runtime keeps every project, task, result, token count and cost in SQLite, independent of any chat history.
 
-**Status: Phases 1–2 (core infrastructure, agent orchestration), Phase 3.1 (local document import and extraction), Phase 3.2 (local OCR), Phase 3.3 (local extraction of tables and charts), Phase 3.0 (approval for document text, and hard daily spend caps for every billable call), Phase 4 (evidence registry and quality gate), Phase 5 (cost tuning: DeepSeek's off-peak rate), Phase 6 (local dashboard, without a start at login) and Phase 7 (offline benchmarks of the local parts).** Working today: persistent storage, both provider adapters, the Claude Desktop MCP server, mode switching, Keychain secrets, health checks, plans with task dependencies, a parallel worker pool with retry and crash recovery, the api-mode conductor, the CLI, local import and text extraction for PDF, DOCX, XLSX and PPTX, local OCR for scanned PDF pages, JPEG and PNG, tables with rows and columns from PDFs and scans, chart values from Office files, a local check of the evidence for every finding, a read-only status page in the browser, offline benchmarks, and 574 offline tests. Not built yet: the last part of Phase 3 (reading charts that exist only as a picture).
+**Status: Phases 1–2 (core infrastructure, agent orchestration), Phase 3.1 (local document import and extraction), Phase 3.2 (local OCR), Phase 3.3 (local extraction of tables and charts), Phase 3.4 (charts that exist only as a picture), Phase 3.0 (approval for document text, and hard daily spend caps for every billable call), Phase 4 (evidence registry and quality gate), Phase 5 (cost tuning: DeepSeek's off-peak rate), Phase 6 (local dashboard, without a start at login) and Phase 7 (offline benchmarks of the local parts).** Working today: persistent storage, both provider adapters, the Claude Desktop MCP server, mode switching, Keychain secrets, health checks, plans with task dependencies, a parallel worker pool with retry and crash recovery, the api-mode conductor, the CLI, local import and text extraction for PDF, DOCX, XLSX and PPTX, local OCR for scanned PDF pages, JPEG and PNG, tables with rows and columns from PDFs and scans, chart values from Office files, chart values from a picture that you approve (not yet tried with a real call), a local check of the evidence for every finding, a read-only status page in the browser, offline benchmarks, and 691 offline tests.
 
 ## Requirements
 
@@ -73,6 +73,7 @@ MCP tools:
 | `import_document` | Imports one PDF, DOCX, XLSX, PPTX, JPEG or PNG from the inbox, by filename; returns file facts, never the text |
 | `list_documents` | File facts and parser warnings for a project's documents; never the text |
 | `preview_document` | Prepares one request to send document text to DeepSeek or Claude Desktop: destination, parts, size, fingerprint, cost. Sends nothing |
+| `preview_picture` | Prepares one request to send a region of a PDF page, JPEG or PNG to DeepSeek, to read a chart. Sends nothing and returns no picture |
 | `send_document` | Carries out a preview that the owner approved in Terminal, if nothing changed and the limits and the daily cap allow it |
 
 Waits stop at 40 s so that tools return within 45 s, below the usual MCP client timeout; for longer work Claude calls `get_plan` again. The server has no shell or delete tools, and reads files only from the document inbox. Workers have no web or file access either: Claude must pass the source material a task needs as `context`.
@@ -88,7 +89,7 @@ uv run orchestra projects
 uv run orchestra plan PRJ-xxxxxxxx    # a project's plans
 uv run orchestra plan PLAN-xxxxxxxx   # one plan's tasks, statuses, attempts and errors
 uv run orchestra cancel PLAN-xxxxxxxx
-uv run orchestra approve PRV-xxxxxxxx # read the exact text of a document preview, then approve or decline it
+uv run orchestra approve PRV-xxxxxxxx # read the exact text or see the exact picture of a preview, then approve or decline it
 uv run orchestra review               # results that the quality gate holds
 uv run orchestra review TASK-xxxxxxxx # one task's findings and evidence; for a held one, accept, retry or cancel
 uv run orchestra work                 # run queued tasks from the terminal until none are left
@@ -145,7 +146,7 @@ Before a task is `COMPLETED`, the runtime compares its findings with what the ta
 | State of a finding | Meaning |
 |---|---|
 | `sourced` | Its quote is, word for word, in the document part or context that it names, or is a quote that an earlier task took from there |
-| `unverified` | It rests on model knowledge, or only on what an earlier task concluded |
+| `unverified` | It rests on model knowledge, was read from a picture, or rests only on what an earlier task concluded |
 | `unsupported` | It has no evidence, or the quote or its source could not be found |
 
 - A result with an `unsupported` finding, or with no finding, becomes `ESCALATED`. Claude sees it with that label but cannot accept it. Run `uv run orchestra review TASK-xxxxxxxx` and type `accept`, `retry` (a new paid call) or `cancel`.
@@ -181,7 +182,7 @@ Local parsers extract the text with its source location (page, paragraph or tabl
 - Check every rebuilt table against the original. In tests on clean pictures, about 1 number in 1,000 was wrong without any sign. In small print, OCR often reads a comma as a period.
 - `[unreadable]` marks a cell whose text could not be read. An empty cell is empty in the original too, as far as the import can tell.
 - The import lists the pages where a table was unclear, where a drawing was not read, and the pages that were not searched because it would take too long.
-- **Charts in PDFs, scans and pictures are not read.** Import the Excel or PowerPoint file instead where you have it.
+- **The import does not read charts in PDFs, scans and pictures.** Import the Excel or PowerPoint file instead where you have it. Otherwise see [Read a chart from a picture](#read-a-chart-from-a-picture).
 - A document imported earlier does not change. To get its tables and charts, import it into another project.
 
 See `PHASE3_PLAN.md` for what is built and what remains.
@@ -226,6 +227,16 @@ The caps count estimates at list prices, not the providers' invoices. They are p
 
 Priority for document work: 80% quality and speed, 20% cost. Tasks use the full worker model and answer length; savings come from sending only the parts a task needs.
 
+### Read a chart from a picture
+
+1. Ask Claude for a preview, and say where the chart is: *"Preview the chart in the lower half of page 3 of DOC-xxxxxxxx."* This works for PDF pages, JPEG and PNG. For a chart that is a picture in an Office file, export the page or slide as PDF first.
+2. Run `uv run orchestra approve PRV-xxxxxxxx`. It opens the exact picture that would be sent. Check that it shows the chart and nothing else, then go on to the code.
+3. Ask Claude to send it.
+
+- Only that region goes to DeepSeek, with a fixed text: no file name and no other part of the page. The same limits and the same daily cap apply. One attempt can cost $0.08 at most.
+- Each value is marked as `printed`, `estimated` or `unreadable`, and every finding is `unverified`. **Compare the values with the picture.** No real picture has been sent yet, so the accuracy is not known.
+- `PHASE3_PLAN.md` section 3.4 has the rules, the cost assumptions and the limits.
+
 ## API mode: one command
 
 ```bash
@@ -238,9 +249,9 @@ Claude plans (structured JSON output), the worker pool runs the plan, then Claud
 ## Configuration
 
 - `config/settings.yaml`: mode, data directory, timeouts, retries, worker pool size, attempts per task, tasks per plan, document size limits, daily spend caps and exchange rate, document limits, minimum free disk.
-- `config/models.yaml`: conductor and worker models, provider URLs, prices, DeepSeek's peak hours and off-peak rate.
+- `config/models.yaml`: conductor, worker and vision models, provider URLs, prices, DeepSeek's peak hours and off-peak rate.
 
-Current defaults: conductor `claude-opus-5-5` at effort `high` with server-side refusal fallback on; worker `deepseek-v4-pro` with reasoning effort `high`. Prices and peak hours were checked on 2026-12-13 and are never fetched: check them again when a provider announces a change. `PHASE5_PLAN.md` lists the sources.
+Current defaults: conductor `claude-opus-5-5` at effort `high` with server-side refusal fallback on; worker `deepseek-v4-pro` with reasoning effort `high`; charts in pictures `deepseek-flash` with reasoning effort `high`. Prices and peak hours were checked on 2026-12-13 and are never fetched: check them again when a provider announces a change. `PHASE5_PLAN.md` lists the sources.
 
 Every distinct configuration is stored once in the `config_versions` table.
 
@@ -250,7 +261,7 @@ Everything lives in `storage/` (set `data_dir` to move it):
 
 - `storage/orchestra.db`: SQLite in WAL mode. Tables: `projects`, `plans`, `tasks`, `task_deps`, `api_calls`, `audit_log`, `config_versions`, `documents`, `document_units`, `document_previews`, `findings`, `evidence`, `finding_evidence`. Schema migrations are numbered and applied automatically, one process at a time.
 - `storage/outputs/`: reports written in api mode.
-- `storage/documents/`: `inbox/` for files to import, `originals/` for stored copies. Extracted text is in the database.
+- `storage/documents/`: `inbox/` for files to import, `originals/` for stored copies, `pictures/` for the chart pictures of previews. Extracted text is in the database.
 - `storage/orchestra.log`: runtime log.
 
 Back up by copying `storage/` while no `orchestra` process is writing.
@@ -258,7 +269,7 @@ Back up by copying `storage/` while no `orchestra` process is writing.
 ## Tests
 
 ```bash
-uv run pytest                 # 574 offline tests, no network, no cost
+uv run pytest                 # 691 offline tests, no network, no cost
 uv run pytest -m live         # real DeepSeek and Claude calls (a few cents); needs keys
 ```
 
@@ -290,7 +301,7 @@ orchestra/
   orchestrator.py        worker pool: parallel runs, blocking, crash recovery
   conductor.py           api mode: Claude plans, workers run, Claude synthesises
   documents.py           document import: inbox, duplicates, storage
-  gate.py                owner approval and limits for document text
+  gate.py                owner approval and limits for document text and pictures
   budget.py              hard daily spend caps per project and provider
   quality.py             evidence registry, check of every finding, the owner's decision on held results
   extraction.py          local parsers, run in a child process
@@ -298,6 +309,7 @@ orchestra/
   tables.py              rows and columns of tables in PDFs and scans
   charts.py              chart values from Office files
   agents/deepseek_worker.py      one worker: prompt, structured output, retry policy
+  agents/chart_reader.py         question and answer check for a chart in a picture
   integrations/base.py           result type, cost estimate, call ledger
   integrations/claude_api.py     Anthropic API adapter (api mode only)
   integrations/deepseek_api.py   DeepSeek adapter

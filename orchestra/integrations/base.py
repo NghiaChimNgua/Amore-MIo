@@ -75,7 +75,8 @@ def logged_call(cfg: Config, store: Store, *, provider: str, model: str, purpose
         call_id = store.log_call(allowed, provider=provider, model=model, mode=cfg.mode, purpose=purpose,
                                  project_id=project_id, task_id=task_id, sent_bytes=sent_bytes,
                                  sent_sha256=sent_sha256, status="started",
-                                 reserved_usd=budget.maximum(cfg, provider, model, sent_bytes, payload["max_tokens"]))
+                                 reserved_usd=budget.maximum(cfg, provider, model, budget.input_bytes(payload, sent_bytes),
+                                                             payload["max_tokens"]))
     except budget.BudgetError as e:
         store.audit("runtime", "budget.refused", project_id,
                     {"provider": provider, "purpose": purpose, "task": task_id, "reason": str(e)})

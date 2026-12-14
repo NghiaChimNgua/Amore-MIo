@@ -1,22 +1,24 @@
 """Approval and spend gate: the only way document content may leave the local store.
 
-A preview describes one exact request. The owner reads its full text and approves it in Terminal
-(`orchestra approve`), never over MCP. Before every send, in the transaction that records the call, the gate compares what is about
-to leave with what was approved and checks both document limits. A DeepSeek request must also fit the daily
-provider cap, like any other call (budget.py). Anything missing, changed or over a limit is refused before a
-byte is sent. Refusal messages and audit entries never quote document text.
+A preview describes one exact request: text, or one picture of a chart. The owner reads its full text, or sees the
+picture, and approves it in Terminal (`orchestra approve`), never over MCP. Before every send, in the transaction that
+records the call, the gate compares what is about to leave with what was approved and checks both document limits. A
+DeepSeek request must also fit the daily provider cap, like any other call (budget.py). Anything missing, changed or
+over a limit is refused before a byte is sent. Refusal messages and audit entries never quote document text.
 """
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
+import os
 import sqlite3
 import uuid
 from contextlib import contextmanager
 
 from orchestra import budget, documents, planner
-from orchestra.agents import deepseek_worker
+from orchestra.agents import chart_reader, deepseek_worker
 from orchestra.budget import BudgetError
 from orchestra.config import Config
 from orchestra.database import NotFound, Store
@@ -63,15 +65,53 @@ def _selected(doc: dict, parts: list[str]) -> list[dict]:
     return [u for u in doc["units"] if not parts or any(in_part(u["locator"], s) for s in parts)]
 
 
+def picture_source(store: Store, preview_id: str) -> tuple[str, str] | None:
+    """The document and the region of a picture request, as the source of its answer. None for a text request."""
+    p = get(store, preview_id)
+    picture = _picture(p)
+    return (f"document {p['document_id']}", _region_name(picture)) if picture else None
+
+
 def sent_units(store: Store, preview_id: str) -> list[dict]:
     """The document units that a request contains, for the check of its answer (quality.py)."""
     p = get(store, preview_id)
     return _selected(documents.get_document(store, p["document_id"]), json.loads(p["parts"]))
 
 
+def _picture(p: dict) -> dict | None:
+    """The part, region, size and SHA-256 of the picture. A text request has a list of parts instead."""
+    parts = json.loads(p["parts"])
+    return parts if isinstance(parts, dict) else None
+
+
+def _region_name(picture: dict) -> str:
+    return (f"{picture['part']}, region {', '.join(f'{v:g}' for v in picture['region'])}"
+            " (left, top, right, bottom in % from the top left corner)")
+
+
+def _picture_payload(cfg: Config, p: dict, picture: dict) -> dict:
+    role = cfg.models.get("vision") or {}
+    if role.get("provider") != DEEPSEEK or not role.get("model"):
+        raise GateError("Reading pictures is off: config/models.yaml names no DeepSeek model under vision.")
+    try:
+        png = documents.picture_path(cfg, p["id"]).read_bytes()
+    except OSError:
+        raise GateError("The picture of this preview is missing. Create a new preview.") from None
+    if hashlib.sha256(png).hexdigest() != picture["sha256"]:
+        raise GateError("The picture changed since this preview. Create a new preview for the owner to approve.")
+    if p["instructions"] != chart_reader.INSTRUCTIONS or p["destination"] != DEEPSEEK:
+        raise GateError("The instructions or the destination changed since this preview.")
+    return deepseek_api.body(cfg, role="vision", system=chart_reader.SYSTEM_PROMPT, json_output=True,
+                             prompt=chart_reader.prompt("data:image/png;base64," + base64.b64encode(png).decode()))
+
+
 def _request(cfg: Config, store: Store, p: dict) -> dict:
     """What this preview would send right now, built from the stored document and the current configuration."""
     doc = documents.get_document(store, p["document_id"])
+    if picture := _picture(p):
+        payload = _picture_payload(cfg, p, picture)
+        return _described(cfg, p, doc, [], payload, payload["model"], payload["model"],
+                          cfg.provider("deepseek")["base_url"], payload["max_tokens"], [picture, doc["sha256"]])
     parts = json.loads(p["parts"])
     if missing := [s for s in parts if not any(in_part(u["locator"], s) for u in doc["units"])]:
         raise GateError(f"The document has no part named {', '.join(missing)}. Examples: page:3, sheet:Name, slide:2.")
@@ -94,11 +134,20 @@ def _request(cfg: Config, store: Store, p: dict) -> dict:
         # count the input at the API price of the configured conductor.
         model, priced_as = "selected in Claude Desktop, not visible here", cfg.role("conductor")["model"]
         endpoint, output = "Claude Desktop on this Mac, which sends it to Anthropic", 0
+    return _described(cfg, p, doc, units, payload, model, priced_as, endpoint, output)
+
+
+def _described(cfg: Config, p: dict, doc: dict, units: list[dict], payload: dict | str, model: str, priced_as: str,
+               endpoint: str, output: int, more: list = ()) -> dict:
+    """The request with its size, its maximum cost and the fingerprint that an approval is bound to."""
     size, sha = fingerprint(payload)
-    max_cost = budget.cost(cfg, priced_as, size + budget.OVERHEAD_TOKENS, output)  # a token is at least one byte
+    counted = budget.input_bytes(payload, size)  # a token is at least one byte; a picture has its own limit
+    max_cost = budget.cost(cfg, priced_as, counted + budget.OVERHEAD_TOKENS, output)
+    if more:
+        more = [*more, max_cost]
     approved = [p["id"], p["destination"], endpoint, model, sha, cfg.price(priced_as),
-                [cfg.settings.get(k) for k in (*LIMITS, *budget.SETTINGS)]]
-    return {"payload": payload, "doc": doc, "units": units, "endpoint": endpoint, "model": model,
+                [cfg.settings.get(k) for k in (*LIMITS, *budget.SETTINGS)], *more]
+    return {"payload": payload, "doc": doc, "units": units, "endpoint": endpoint, "model": model, "counted": counted,
             "priced_as": priced_as, "max_output": output, "sent_bytes": size, "sent_sha256": sha, "max_cost_usd": max_cost,
             "binding": hashlib.sha256(json.dumps(approved, sort_keys=True, default=str).encode()).hexdigest()}
 
@@ -129,29 +178,59 @@ def preview(cfg: Config, store: Store, document_id: str, destination: str, parts
         raise GateError(f"destination must be one of {', '.join(DESTINATIONS)}")
     if destination == DEEPSEEK and not instructions.strip():
         raise GateError("A DeepSeek document task needs instructions.")
-    p = {"id": f"PRV-{uuid.uuid4().hex[:8]}", "document_id": document_id, "destination": destination,
-         "parts": json.dumps(list(parts)), "instructions": instructions}
-    r = _request(cfg, store, p)
+    return _save(cfg, store, {
+        "id": f"PRV-{uuid.uuid4().hex[:8]}", "document_id": document_id, "destination": destination,
+        "parts": json.dumps(list(parts)), "instructions": instructions}, actor)
+
+
+def preview_picture(cfg: Config, store: Store, document_id: str, part: str, region: list[float] | None = None,
+                    actor: str = "conductor:desktop") -> dict:
+    """Draw one region of a PDF page or image, and store the request that would send it. Sends nothing.
+
+    The file drawn here is the one that the owner sees and that is sent: it is never drawn again."""
+    region = [0, 0, 100, 100] if region is None else list(region)
+    if (len(region) != 4 or not all(type(v) in (int, float) and 0 <= v <= 100 for v in region)
+            or region[0] >= region[2] or region[1] >= region[3]):
+        raise GateError("region must be left, top, right, bottom in percent of the page: four numbers from 0 to 100.")
+    drawn = documents.draw(cfg, documents.get_document(store, document_id), part, region)
+    p = {"id": f"PRV-{uuid.uuid4().hex[:8]}", "document_id": document_id, "destination": DEEPSEEK,
+         "instructions": chart_reader.INSTRUCTIONS, "parts": json.dumps({
+             "part": part, "region": region, "width": drawn["width"], "height": drawn["height"],
+             "bytes": len(drawn["png"]), "sha256": hashlib.sha256(drawn["png"]).hexdigest()})}
+    path = documents.picture_path(cfg, p["id"])
+    try:
+        with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400), "wb") as f:  # a viewer must not save over it
+            f.write(drawn["png"])
+        return _save(cfg, store, p, actor)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
+def _save(cfg: Config, store: Store, p: dict, actor: str) -> dict:
+    r, picture = _request(cfg, store, p), _picture(p)
     p |= {"project_id": r["doc"]["project_id"], "max_cost_usd": r["max_cost_usd"], "binding_sha256": r["binding"]}
     with store.connect() as c:
         c.execute(f"INSERT INTO document_previews ({', '.join(p)}) VALUES ({', '.join('?' * len(p))})",
                   tuple(p.values()))
         store.audit(actor, "document.preview", p["id"], {
-            "project": p["project_id"], "document": document_id, "document_sha256": r["doc"]["sha256"],
-            "destination": destination, "model": r["model"], "units": len(r["units"]), "sent_bytes": r["sent_bytes"],
-            "sent_sha256": r["sent_sha256"], "max_cost_usd": round(r["max_cost_usd"], 4)}, conn=c)
+            "project": p["project_id"], "document": p["document_id"], "document_sha256": r["doc"]["sha256"],
+            "destination": p["destination"], "model": r["model"], "units": len(r["units"]), "sent_bytes": r["sent_bytes"],
+            "sent_sha256": r["sent_sha256"], "max_cost_usd": round(r["max_cost_usd"], 4)}
+            | ({"picture_sha256": picture["sha256"], "part": picture["part"], "region": picture["region"]} if picture else {}),
+            conn=c)
     return facts(cfg, store, p["id"])
 
 
 def facts(cfg: Config, store: Store, preview_id: str) -> dict:
     """The preview without any document text, safe to return over MCP."""
     p = get(store, preview_id)
-    r = _request(cfg, store, p)
+    r, picture = _request(cfg, store, p), _picture(p)
     with store.connect() as c:
         usual = c.execute("SELECT AVG(output_tokens) FROM api_calls WHERE provider='deepseek' AND model=?"
                           " AND status='ok'", (r["model"],)).fetchone()[0]
     output = r["max_output"] if usual is None or p["destination"] == DESKTOP else usual
-    estimate = budget.cost(cfg, r["priced_as"], r["sent_bytes"] / BYTES_PER_TOKEN, output)
+    estimate = budget.cost(cfg, r["priced_as"], r["counted"] / BYTES_PER_TOKEN, output)
     try:
         sending = ("on, up to ${:.2f} per document task including retries, and ${:.2f} per project and day"
                    " for document sends (ordinary tasks do not count here)").format(*limits(cfg))
@@ -172,7 +251,10 @@ def facts(cfg: Config, store: Store, preview_id: str) -> dict:
         "preview_id": p["id"], "status": p["status"] if r["binding"] == p["binding_sha256"] else "out of date",
         "project_id": p["project_id"], "document_id": p["document_id"], "original_name": r["doc"]["original_name"],
         "document_sha256": r["doc"]["sha256"], "destination": p["destination"], "endpoint": r["endpoint"],
-        "model": r["model"], "parts": json.loads(p["parts"]) or ["whole document"], "units": len(r["units"]),
+        "model": r["model"],
+        "parts": [_region_name(picture)] if picture else json.loads(p["parts"]) or ["whole document"],
+        **({"picture": {k: picture[k] for k in ("width", "height", "bytes", "sha256")}} if picture
+           else {"units": len(r["units"])}),
         "sent_bytes": r["sent_bytes"], "sent_sha256": r["sent_sha256"],
         "estimated_cost_usd": round(min(estimate, r["max_cost_usd"]), 4), "max_cost_usd": round(r["max_cost_usd"], 4),
         "billing": "non-metered" if p["destination"] == DESKTOP else "metered",
@@ -180,15 +262,21 @@ def facts(cfg: Config, store: Store, preview_id: str) -> dict:
                        if p["destination"] == DESKTOP else "Peak price. The maximum applies to each attempt."),
         "afterwards": ("Claude can reuse this text in its answers and in tasks it writes for DeepSeek."
                        if p["destination"] == DESKTOP else
+                       "The values that the model reads are returned to Claude Desktop, not the picture." if picture else
                        "The worker's answer, which can quote the document, is returned to Claude Desktop."),
         "sending": sending, "daily_cap": daily_cap}
 
 
 def owner_view(cfg: Config, store: Store, preview_id: str) -> tuple[dict, str, str]:
-    """For the owner's Terminal only: the facts, the exact text, and the code that approves exactly this request."""
+    """For the owner's Terminal only: the facts, the exact text, and the code that approves exactly this request.
+    For a picture, the facts also name the file that holds the exact picture."""
     p = get(store, preview_id)
     r = _request(cfg, store, p)
     payload = r["payload"]
+    if _picture(p):
+        system, (question, _) = (m["content"] for m in payload["messages"])
+        return facts(cfg, store, preview_id) | {"picture_file": str(documents.picture_path(cfg, preview_id))}, \
+            f"{system}\n\n{question['text']}", r["binding"][:8]
     text = payload if isinstance(payload, str) else "\n\n".join(m["content"] for m in payload["messages"])
     covers = list(dict.fromkeys(u["locator"].rpartition("!")[0] or u["locator"].partition("/")[0] for u in r["units"]))
     more = [f"and {len(covers) - 40} more"] if len(covers) > 40 else []
@@ -284,7 +372,7 @@ def queue(cfg: Config, store: Store, preview_id: str) -> dict:
         r = _request(cfg, store, p)
         with store.connect() as c:
             _verify(cfg, c, preview_id, r["binding"], ("approved",))
-    title = f"Document {p['document_id']}"
+    title = f"{'Chart in document' if _picture(p) else 'Document'} {p['document_id']}"
     return planner.submit(cfg, store, p["project_id"], title,  # the plan's key links its task to the preview
                           [{"key": "document", "title": title, "instructions": p["instructions"]}],
                           idempotency_key=preview_id, actor="conductor:desktop")

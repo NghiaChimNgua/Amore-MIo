@@ -10,8 +10,10 @@ Claude Desktop, so only the error type is passed on.
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import datetime as dt
+import io
 import json
 import os
 import re
@@ -43,6 +45,9 @@ MAX_WORD_COLUMNS = 63
 TABLES_UNTIL_S = 15  # after the start of a PDF import, so the import still ends within its 30 s
 SCANS_TABLES_S = 5   # of that, for all scanned pages together: their tables take time from text that is not yet read
 SCAN_TABLES_S = 3    # for one scanned page; a usual one takes 0.01 s, but graph paper has thousands of cells
+PICTURE_PX = 1300 * 1300  # DeepSeek makes larger pictures this small itself, so more pixels would add bytes and no detail
+MAX_PICTURE_SIDE_PX = 8192  # DeepSeek refuses longer sides
+MIN_PICTURE_PX = 32
 SMALL_TEXT_PX = 14  # below this, Vision misread digits in our tests while reporting confidence 1.0
 
 _CHART_TAG = "{http://schemas.openxmlformats.org/drawingml/2006/chart}chart"
@@ -283,10 +288,9 @@ def _pdf_tables(path: Path, doc: dict, digital: list[int], seconds: float, uncle
                                + f": {_some(missed)}.")
 
 
-def _image(path: Path, doc: dict, limit: int) -> Iterator[Unit]:
+def _check_image(path: Path, limit: int) -> tuple[int, int, int]:
+    """The size and EXIF orientation of an image that is safe to decode."""
     from PIL import Image, UnidentifiedImageError
-
-    from orchestra import ocr, tables
     Image.MAX_IMAGE_PIXELS = None  # the limit below applies instead
     try:
         image = Image.open(path, formats=[MEDIA_TYPES[path.suffix].removeprefix("image/").upper()])
@@ -297,10 +301,19 @@ def _image(path: Path, doc: dict, limit: int) -> Iterator[Unit]:
         if width * height * 4 > limit:
             raise DocumentError(f"The image expands beyond the {limit // 2**20} MiB limit.")
         image.load()  # refuses damaged files; Apple's decoder would return a partly grey picture
-        orientation = image.getexif().get(0x0112, 1)
+        return width, height, image.getexif().get(0x0112, 1)
+
+
+def _upright(orientation: int) -> int:
+    return orientation if orientation in range(1, 9) else 1
+
+
+def _image(path: Path, doc: dict, limit: int) -> Iterator[Unit]:
+    from orchestra import ocr, tables
+    width, height, orientation = _check_image(path, limit)
     doc["metadata"]["image"] = {"width": width, "height": height, "exif_orientation": orientation}
     budget = tables.Budget(SCANS_TABLES_S)
-    scan = ocr.read_image(path, width, height, orientation if orientation in range(1, 9) else 1, budget)
+    scan = ocr.read_image(path, width, height, _upright(orientation), budget)
     unclear, late = [], []
     yield from _ocr_units(scan, "image:1", doc, budget, unclear, late)
     _table_warnings(doc, unclear, late)
@@ -543,11 +556,41 @@ def extract(path: Path, suffix: str, max_expanded: int) -> dict:
     return doc
 
 
+def picture(path: Path, suffix: str, max_expanded: int, part: str, region: list[float]) -> dict:
+    """Draw one region of a PDF page or image as a PNG file, as it is seen and without the file's embedded properties.
+    The region is left, top, right, bottom in percent, measured from the top left corner."""
+    from PIL import Image
+
+    from orchestra import ocr
+    try:
+        if suffix == ".pdf":
+            context = ocr.draw_page(ocr.open_pdf(path), int(part.removeprefix("page:")), max_expanded)
+        else:
+            width, height, orientation = _check_image(path, max_expanded)
+            context = ocr.draw_image(path, width, height, _upright(orientation))
+        whole = ocr.to_pil(context).convert("RGB")
+        image = whole.crop([round(v / 100 * side) for v, side in zip(region, whole.size * 2)])
+        if min(image.size) < MIN_PICTURE_PX:
+            raise DocumentError(f"The region is too small: it needs at least {MIN_PICTURE_PX} pixels on each side.")
+        if (scale := min((PICTURE_PX / (image.width * image.height)) ** 0.5, MAX_PICTURE_SIDE_PX / max(image.size))) < 1:
+            image = image.resize([max(1, int(side * scale)) for side in image.size], Image.Resampling.LANCZOS)
+        out = io.BytesIO()
+        image.save(out, "PNG")
+    except DocumentError:
+        raise
+    except Exception as e:
+        raise DocumentError(f"This part of the {suffix} file could not be drawn ({type(e).__name__}).") from e
+    return {"png": base64.b64encode(out.getvalue()).decode(), "width": image.width, "height": image.height}
+
+
 if __name__ == "__main__":
-    file, ext, limit = sys.argv[1:]
+    file, ext, limit, *selected = sys.argv[1:]
     with contextlib.redirect_stdout(sys.stderr):  # stdout carries only the JSON result
         try:
-            output = extract(Path(file), ext, int(limit))
+            if selected:
+                output = picture(Path(file), ext, int(limit), selected[0], json.loads(selected[1]))
+            else:
+                output = extract(Path(file), ext, int(limit))
         except DocumentError as error:
             output = {"error": str(error)}
     json.dump(output, sys.stdout)
