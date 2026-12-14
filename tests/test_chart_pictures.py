@@ -19,6 +19,7 @@ from test_documents import saved
 from test_gate import CHANGES, assert_nothing_left, audit, send, set_limits, sql, terminal, work  # noqa: F401
 from test_ocr import encode, load, picture, scanned  # noqa: F401
 
+from benchmarks import chart_pictures as bench
 from orchestra import budget, config, documents, gate, quality
 from orchestra.agents import chart_reader
 from orchestra.budget import BudgetError
@@ -487,6 +488,30 @@ def test_a_box_plot_is_reported_with_its_box_whiskers_and_outliers(cfg, store, d
         " S3 = 3 (estimated; whiskers ? to 6, box 2 to 4.5, outliers 0.5, 2 unread)"]
     [count] = [x for x in task["result"]["limitations"] if "outlier" in x]
     assert "5 outliers, for 3 of 3 boxes" in count and "Count the marks" in count
+
+
+def test_a_benchmark_picture_goes_the_whole_way_to_its_score(cfg, store, project, provider, tmp_path, capsys):
+    """Import, preview, approval, worker and score, with a mock answer whose mistakes are known."""
+    chart = bench.small()[0]
+    chart.picture.save(documents.inbox(cfg) / "small.png")
+    doc = documents.ingest(cfg, store, project["id"], "small.png")
+    told = copy.deepcopy(chart.truth)
+    boxes_told = [p["box"] for s in told["series"] for p in s["points"]]
+    next(b for b in boxes_told if b["outliers"])["outliers"].pop()
+    boxes_told[0]["q3"] += 1
+    task = read(cfg, store, doc["id"], provider, {"charts": [told], "confidence": 0.9})
+    assert task["status"] == "COMPLETED"
+    with Image.open(io.BytesIO(sent_picture(provider.requests[0]))) as sent:
+        assert sent.convert("RGB").tobytes() == chart.picture.tobytes()  # neither made smaller nor cut
+
+    answers = tmp_path / "answers"
+    answers.mkdir()
+    (answers / f"{chart.name}.json").write_text(json.dumps({"result": task["result"]}))
+    assert bench.main(["--small", "--answers", str(answers)]) == 0
+    rows = {line.split("  ")[0]: line.split() for line in capsys.readouterr().out.splitlines()}
+    total, boxes_known = sum(len(p["box"]["outliers"]) for s in chart.truth["series"] for p in s["points"]), len(boxes_told)
+    assert rows["outliers"][1:6] == [str(total), str(total - 1), "1", "0", "0"]
+    assert rows["q3"][1:4] == [str(boxes_known), str(boxes_known - 1), "0"] and rows["q3"][-1] == "1.0%"
 
 
 def test_a_box_plot_without_its_boxes_is_kept_but_says_so(cfg, store, doc, provider):

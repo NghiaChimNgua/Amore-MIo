@@ -68,7 +68,7 @@ def test_outliers_are_matched_one_to_one(outliers, found, omitted, invented):
 
 @pytest.mark.parametrize("want, have, found", [([60, 63], [61.5], 1), ([60], [59, 61], 1), ([60, 63], [61.5, 64], 2), ([], [1], 0)])
 def test_one_mark_is_used_for_one_pair_only(want, have, found):
-    assert bench._pairs(want, have, 2) == found
+    assert len(bench._pairs(want, have, 2)) == found
 
 
 def test_a_box_that_is_left_out_loses_its_parts_and_outliers():
@@ -110,6 +110,47 @@ def test_names_and_values_are_scored_apart():
     assert (counts["categories_right"], counts["estimated_close"], counts["points_invented"]) == (3, 1, 1)
 
 
+# --- exact numbers, errors and omissions of box plots ---------------------------------
+
+def detail(*series, **changes):
+    chart = answer(*series)["charts"][0] | changes
+    return bench.detail(TRUTH_BOXES, SPAN, [chart] if series else [])
+
+
+TRUTH_BOXES = answer(("North", [point("A", 30, box=box(60, 70, 90)), point("B", 30, box=box())]),
+                     ("South", [point("A", 12.5, "printed", "12,5", box(5, low=8, q1=10, q3=20))]))["charts"][0] | {"unit": "days"}
+
+
+def row(known, exact, omitted=0, misread=0, invented=0, errors=()):
+    return {"known": known, "exact": exact, "omitted": omitted, "misread": misread, "invented": invented,
+            "errors": pytest.approx(list(errors))}
+
+
+def test_a_perfect_answer_is_exact_in_every_part():
+    assert detail(*((s["name"], s["points"]) for s in TRUTH_BOXES["series"]), unit="days") == {
+        "title": row(1, 1), "unit": row(1, 1), "series name": row(2, 2), "category": row(3, 3),
+        "median, printed": row(1, 1, errors=[0]), "median, estimated": row(2, 2, errors=[0, 0]),
+        **{k: row(3, 3, errors=[0, 0, 0]) for k in chart_reader.BOX_PARTS}, "outliers": row(4, 4, errors=[0] * 4)}
+
+
+def test_exact_numbers_errors_and_omissions_are_told_apart():
+    found = detail(("North", [point("A", 31, box=box(60, 71.5, q1=15, high=None)), point("B", 30, box=box(80))]),
+                   ("Sud", [point("A", 12.5, "printed", "12.5", box(9, low=8, q1=10, q3=20))]), title="Other")
+    assert found["title"] == row(1, 0) and found["unit"] == row(1, 0, omitted=1) and found["series name"] == row(2, 1)
+    assert found["median, estimated"] == row(2, 1, errors=[.01, 0])
+    assert found["median, printed"] == row(1, 0, errors=[0])   # the right number, with another text than the printed one
+    assert found["q1"] == row(3, 2, errors=[.05, 0, 0])
+    assert found["whisker_high"] == row(3, 2, omitted=1, errors=[0, 0])
+    # A: 60 is exact, 70 is off by 1.5, and 90 is left out. B: 80 is not in the picture. South: 5 was read as 9.
+    assert found["outliers"] == row(4, 1, omitted=1, misread=1, invented=1, errors=[0, .015])
+
+
+def test_what_is_not_answered_is_omitted():
+    assert detail()["outliers"] == row(4, 0, omitted=4) and detail()["q3"] == row(3, 0, omitted=3)
+    seen = detail(("North", [point("A", 30, box=box(60, None, None))]))  # two marks that the reader saw and could not read
+    assert seen["outliers"] == row(4, 1, omitted=3, errors=[0]) and seen["median, estimated"] == row(2, 1, omitted=1, errors=[0])
+
+
 # --- inputs ------------------------------------------------------------------------
 
 @pytest.fixture(scope="module")
@@ -121,7 +162,7 @@ def test_the_inputs_are_the_same_every_time_and_well_formed(made):
     assert bench.digest(made) == bench.digest(bench.charts()) and len({c.name for c in made}) == len(made)
     kinds = {c.truth["chart_type"] for c in made}
     assert kinds == {"box plot", "bar", "line", "pie"}
-    for c in made:
+    for c in [*made, *bench.small()]:
         assert chart_reader.validate({"charts": [c.truth], "confidence": 1}) == []
         assert c.picture.width * c.picture.height <= 1300 * 1300  # sent as it is, not made smaller
 
@@ -129,7 +170,7 @@ def test_the_inputs_are_the_same_every_time_and_well_formed(made):
 def test_the_known_answer_is_really_in_the_picture(made):
     """Every mark can be told from its neighbours, and is beyond its whisker. Otherwise the benchmark blames the reader."""
     boxes = 0
-    for c in made:
+    for c in [*made, *bench.small()]:
         for p in (p for s in c.truth["series"] for p in s["points"] if p["box"]):
             b, boxes = p["box"], boxes + 1
             assert b["whisker_low"] < b["q1"] < p["value"] < b["q3"] < b["whisker_high"]
@@ -139,6 +180,18 @@ def test_the_known_answer_is_really_in_the_picture(made):
             assert all(o < b["q1"] - reach or o > b["q3"] + reach for o in b["outliers"])
             assert b["q1"] - reach <= b["whisker_low"] and b["whisker_high"] <= b["q3"] + reach
     assert boxes >= 50
+
+
+def test_the_small_set_is_the_same_every_time_and_covers_what_it_should():
+    small = bench.small()
+    assert bench.digest(small) == bench.digest(bench.small()) and len({c.name for c in small}) == len(small) == 4
+    assert {len(c.truth["series"]) for c in small} == {1, 2, 3}
+    points = [(p, c.span) for c in small for s in c.truth["series"] for p in s["points"]]
+    assert {p["basis"] for p, _ in points} == {"printed", "estimated"}
+    assert min(len(p["box"]["outliers"]) for p, _ in points) == 0 and max(len(p["box"]["outliers"]) for p, _ in points) >= 4
+    for p, span in points:  # on a whole percent of the axis, so that a careful reader can hit the number
+        for v in (p["value"], *(p["box"][k] for k in chart_reader.BOX_PARTS), *p["box"]["outliers"]):
+            assert v / span * 100 == pytest.approx(round(v / span * 100), abs=1e-6)
 
 
 def test_the_answer_format_has_a_place_for_everything_that_is_known(made):
@@ -177,6 +230,15 @@ def test_saved_answers_are_scored(made, tmp_path, capsys):
     assert bench.main(["--answers", str(tmp_path)]) == 1 and first.name in capsys.readouterr().err
     path.unlink()
     assert bench.main(["--answers", str(tmp_path)]) == 1 and "no answer" in capsys.readouterr().err
+
+
+def test_the_small_set_has_its_own_table(capsys):
+    assert bench.main(["--small"]) == 0
+    shown = capsys.readouterr().out
+    assert "says nothing about DeepSeek" in shown and bench.digest(bench.small())[:12] in shown
+    outliers = next(line for line in shown.splitlines() if line.startswith("outliers"))
+    total = sum(len(p["box"]["outliers"]) for c in bench.small() for s in c.truth["series"] for p in s["points"])
+    assert outliers.split()[1:6] == [str(total), str(total), "0", "0", "0"]
 
 
 def test_the_pictures_can_be_written(made, tmp_path):

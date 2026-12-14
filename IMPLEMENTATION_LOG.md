@@ -731,3 +731,30 @@ Everything ran in a separate copy of the repository with generated pictures and 
 - Both run the program in the `.venv` of the project folder, which takes its code from that folder. It imports `orchestra/agents/chart_reader.py` when it starts. Python wrote the compiled file of that module at 10:29:38, during the start. It is identical to the source at `5627aaa`, compiled again for the comparison.
 - The evidence is the start times and the files. The server reports a fixed version number (0.2.0) and no commit, and the MCP tools look the same before and after this change, so the list of tools alone cannot show it.
 - No migration was needed. No picture was previewed, and no provider was called. **No real call has tested the new box plot format, so the accuracy of DeepSeek is still unmeasured.**
+
+## 2026-12-14 — Phase 3.4: the box plot format measured with DeepSeek
+
+Built on the branch `phase3.4-boxplot-accuracy-20261214`, which starts at `main` (`be363b9`). Only the benchmark, its tests and documentation changed. No change to the product code, the fixed text, the approval gate, the limits, the caps, the settings, the database schema or the dependencies.
+
+### Built
+
+- `benchmarks/chart_pictures.py --small`: four synthetic box plots with 34 boxes and 91 outliers, with one to three series, printed and unprinted medians, and English and Vietnamese labels. Every number is on a whole percent of the axis. The 30 charts and their result did not change (`e376accfefec`).
+- A table that counts, for each part of a box, exact numbers, omissions and the size of the error apart. An outlier counts as exact, close, omitted, misread or invented.
+
+### Measured
+
+- `PHASE3_PLAN.md` section 3.4 has the results. In short: 80 of 170 medians, box ends and whisker ends exact and 160 within 2% of the axis; 66 of 91 outliers found. With one or two series 51 of 55 were found, with three series 15 of 36.
+- Nothing was fixed. One call for each picture does not show why three series are harder.
+
+### The calls
+
+- The owner approved every picture in Terminal. Four calls to `deepseek-flash`, each completed on its first attempt, outside peak hours.
+- They used 3,380 input tokens without the cached ones and 59,333 answer tokens. The recorded cost is $0.0361 (CNY 0.246) in total. The longest answer, for three series, had 32,178 tokens.
+- The requests were made in a separate storage folder with the same settings, because the production database was not to be changed. The daily cap of production therefore did not count them.
+
+### Checks (commands and results)
+
+- The tests were written first and failed. Nine parts of the new scoring were then broken one at a time, and the tests noticed every one. One test takes a picture the whole way from the import to its score with a mock provider.
+- All 352 known positions that were checked have a drawn mark in the pictures.
+- `.venv/bin/python -B -m pytest -v -p no:cacheprovider -o faulthandler_timeout=120`, the whole offline suite, once, with a limit of 10 minutes: 739 passed, 0 failed, 2 deselected (live tests), in 109 seconds. Only documentation changed after this run.
+- Not run: acceptance, recovery, mutation and stress tests.
