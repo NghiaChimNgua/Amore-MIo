@@ -8,7 +8,7 @@
 | 3.0 Data and cost gates | Built, reviewed and committed (`11fbe04`). Tested with synthetic files and mock providers only. The owner set the document limits and the daily provider caps on 2026-12-13. In force: the production server runs with the gate and the caps on schema v7 |
 | 3.2 Scanned documents and images (OCR) | Built, reviewed and committed (`39555e9`). One live smoke import worked; 33 of its 196 regions need a check against the original |
 | 3.3 Complex tables, charts and analysis handoff | Local part built, reviewed and committed (`f85b1e6`, with the review fixes `0bcd73f` and `8f701e8`). Tested with generated and public sample files only. Charts that exist only as a picture: 3.4 |
-| 3.4 Charts that exist only as a picture | Built, not yet reviewed, merged or deployed. Tested with generated pictures and a mock provider only: no picture has been sent to DeepSeek yet, so the quality of its answers is not known |
+| 3.4 Charts that exist only as a picture | Built, merged (`e61110d`) and loaded by the production server. Tested with generated pictures and a mock provider, and with one live smoke call, which completed on its first attempt. The accuracy of its answers is unverified |
 
 ## Goal
 
@@ -253,12 +253,12 @@ Two other routes do not fit the gate. Claude Desktop does not show which model i
 
 - The reservation counts a picture as 2,048 tokens: twice the documented maximum, because the number can vary. All other bytes count as one token each, and the answer has its full length of 64,000 tokens, as for text. Counting the encoded file by the byte would reserve up to about $2 for a picture that costs a fraction of a cent.
 - The most that one attempt can cost is about $0.08 (CNY 0.53), nearly all of it the answer. Three attempts stay below $0.24, under the $2.00 per document task. The real cost replaces the reservation.
-- A call with 2,000 input and 4,000 answer tokens would cost about $0.005. How long real answers are has not been measured.
+- A call with 2,000 input and 4,000 answer tokens would cost about $0.005. The one real call so far used 1,011 input and 6,207 answer tokens and has a recorded cost of $0.0078 (CNY 0.0529). One call does not show how long answers usually are.
 - Pictures are reduced to 1300 × 1300 pixels in total before the owner sees them, because DeepSeek would do it anyway. Sending more would add bytes and no detail.
 
 Known limits:
 
-- [ ] **The accuracy is not known.** No provider was called. Compare the values with the picture, above all the estimated ones.
+- [ ] **The accuracy is unverified.** In the one live smoke call, a visual comparison found the estimated medians broadly close, but the answer omitted most visible outliers. That is not an accuracy test. Compare the values with the picture, above all the estimated ones, and look for what the answer leaves out.
 - [ ] Small print on a full page is lost when the page is reduced. Select only the chart.
 - [ ] Pictures inside Word, Excel and PowerPoint files cannot be selected. Export the page or slide as PDF or PNG and import that.
 - [ ] Claude does not see the page, so the owner has to say where the chart is. A wrong region costs a new preview, not a call.

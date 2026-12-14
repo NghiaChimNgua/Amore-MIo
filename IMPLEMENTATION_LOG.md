@@ -681,3 +681,13 @@ Everything ran in a separate copy of the repository with generated pictures and 
 - `.venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_chart_pictures.py tests/test_gate.py tests/test_budget.py tests/test_ocr.py tests/test_documents.py tests/test_quality.py tests/test_conductor.py tests/test_database.py tests/test_worker.py tests/test_dashboard.py tests/test_benchmarks.py tests/security tests/integration`: 552 passed.
 - `.venv/bin/python -B -m pytest -v -p no:cacheprovider -o faulthandler_timeout=120`, the whole offline suite, once, with a limit of 10 minutes: 691 passed, 0 failed, 2 deselected (live tests), in 199 seconds. Only documentation changed after this run.
 - Not run: live, acceptance, recovery, mutation and stress tests. **No real picture was sent, so it is not known how well the model reads charts, or that DeepSeek accepts the request as its pages describe it.** The macOS program that shows the picture was replaced by a stand-in in the tests.
+
+### Live smoke test (after the merge)
+
+The text above describes the state before PR #13 was merged into `main` as `e61110d`.
+
+- One approved picture was sent to `deepseek-flash` on 2026-12-14. The call completed on its first attempt, without a retry.
+- It used 1,011 input tokens and 6,207 output tokens. The recorded cost is $0.0078 (CNY 0.0529).
+- This shows that DeepSeek accepts the request as it is built, and that the answer passes the check of its form.
+- A visual comparison with the picture found the estimated medians broadly close, but the answer omitted most visible outliers.
+- **The accuracy stays unverified.** This was one call and no measurement. It is not an accuracy pass.
