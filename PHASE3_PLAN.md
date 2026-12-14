@@ -8,7 +8,7 @@
 | 3.0 Data and cost gates | Built, reviewed and committed (`11fbe04`). Tested with synthetic files and mock providers only. The owner set the document limits and the daily provider caps on 2026-12-13. In force: the production server runs with the gate and the caps on schema v7 |
 | 3.2 Scanned documents and images (OCR) | Built, reviewed and committed (`39555e9`). One live smoke import worked; 33 of its 196 regions need a check against the original |
 | 3.3 Complex tables, charts and analysis handoff | Local part built, reviewed and committed (`f85b1e6`, with the review fixes `0bcd73f` and `8f701e8`). Tested with generated and public sample files only. Charts that exist only as a picture: 3.4 |
-| 3.4 Charts that exist only as a picture | Built, merged (`e61110d`) and loaded by the production server. Tested with generated pictures and a mock provider, and with one live smoke call, which completed on its first attempt. Since then the answer has a place for the box ends, whiskers and outliers of box plots; this part is not merged or deployed. The accuracy of its answers is unverified |
+| 3.4 Charts that exist only as a picture | Built, merged (`e61110d`) and loaded by the production server. Tested with generated pictures and a mock provider, and with one live smoke call, which completed on its first attempt. After that call the answer got a place for the box ends, whiskers and outliers of box plots; this part is merged (`5627aaa`) and has been active on the production server since 2026-12-14. No real call has tested the new box plot format, so the accuracy of DeepSeek is unmeasured |
 
 ## Goal
 
@@ -286,7 +286,7 @@ A comparison of the old and the new text needs the box plots once with each vers
 
 Known limits:
 
-- [ ] **The accuracy is unverified.** In the one live smoke call, a visual comparison found the estimated medians broadly close, but the answer omitted most visible outliers. That is not an accuracy test. Compare the values with the picture, above all the estimated ones, and look for what the answer leaves out.
+- [ ] **The accuracy is unverified.** In the one live smoke call, a visual comparison found the estimated medians broadly close, but the answer omitted most visible outliers. That is not an accuracy test, and the call used the format from before the box plot fields. No real call has used the new format. Compare the values with the picture, above all the estimated ones, and look for what the answer leaves out.
 - [ ] An answer can still leave out an outlier and give an empty list. Nothing on this Mac can notice that; only the number of marks in the picture can.
 - [ ] Only the parts of a box plot have their own fields. Error bars, the mean mark in a box, violin plots and scatter plots do not.
 - [ ] Small print on a full page is lost when the page is reduced. Select only the chart.

@@ -653,7 +653,7 @@ Everything ran in a separate copy of the repository with made-up data. No provid
 
 ## 2026-12-14 — Phase 3.4: charts that exist only as a picture
 
-Built on the branch `phase3.4-chart-pictures-20261214`, which starts at `main` (`7a61693`). No change to the schema, the spend settings, the dependencies, the worker's prompt or the import. Not merged and not deployed.
+Merged into `main` as `e61110d` (pull request #13) and in use since 2026-12-14; see the live smoke test below. Built on the branch `phase3.4-chart-pictures-20261214`, which starts at `main` (`7a61693`). No change to the schema, the spend settings, the dependencies, the worker's prompt or the import.
 
 ### Built
 
@@ -684,7 +684,7 @@ Everything ran in a separate copy of the repository with generated pictures and 
 
 ### Live smoke test (after the merge)
 
-The text above describes the state before PR #13 was merged into `main` as `e61110d`.
+The checks above describe the state before PR #13 was merged into `main` as `e61110d`.
 
 - One approved picture was sent to `deepseek-flash` on 2026-12-14. The call completed on its first attempt, without a retry.
 - It used 1,011 input tokens and 6,207 output tokens. The recorded cost is $0.0078 (CNY 0.0529).
@@ -694,7 +694,7 @@ The text above describes the state before PR #13 was merged into `main` as `e611
 
 ## 2026-12-14 — Phase 3.4: a benchmark for chart pictures, and a place for outliers
 
-Built on the branch `phase3.4-chart-accuracy-20261214`, which starts at `main` (`1a8844a`). No change to the approval gate, the limits, the caps, the settings, the database schema, the MCP tools or the dependencies. Not merged and not deployed.
+Merged into `main` as `5627aaa` (pull request #15) and active since 2026-12-14; see the deployment below. Built on the branch `phase3.4-chart-accuracy-20261214`, which starts at `main` (`1a8844a`). No change to the approval gate, the limits, the caps, the settings, the database schema, the MCP tools or the dependencies.
 
 ### Measured first
 
@@ -723,3 +723,11 @@ Everything ran in a separate copy of the repository with generated pictures and 
 - `.venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_chart_pictures.py tests/test_chart_benchmark.py`: 159 passed.
 - `.venv/bin/python -B -m pytest -v -p no:cacheprovider -o faulthandler_timeout=120`, the whole offline suite, with a limit of 10 minutes: 733 passed, 0 failed, 2 deselected (live tests), in 156 seconds. Only documentation changed after this run. An earlier full run had the same result; after it only the made-up subject of some charts was changed.
 - Not run: live, acceptance, recovery, mutation and stress tests. **The accuracy of DeepSeek was not measured, before or after.** That needs real calls, which only the owner can approve.
+
+### Deployed
+
+- PR #15 merged into `main` as `5627aaa`. The project folder was fast-forwarded to that commit at 10:25:08 on 2026-12-14 and was clean.
+- Claude Desktop was restarted. Its two MCP server processes started at 10:29:36 and 10:29:39, and `storage/orchestra.log` records both servers starting at 10:29:39. No older server was left running.
+- Both run the program in the `.venv` of the project folder, which takes its code from that folder. It imports `orchestra/agents/chart_reader.py` when it starts. Python wrote the compiled file of that module at 10:29:38, during the start. It is identical to the source at `5627aaa`, compiled again for the comparison.
+- The evidence is the start times and the files. The server reports a fixed version number (0.2.0) and no commit, and the MCP tools look the same before and after this change, so the list of tools alone cannot show it.
+- No migration was needed. No picture was previewed, and no provider was called. **No real call has tested the new box plot format, so the accuracy of DeepSeek is still unmeasured.**
