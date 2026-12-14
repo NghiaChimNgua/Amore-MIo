@@ -758,3 +758,30 @@ Built on the branch `phase3.4-boxplot-accuracy-20261214`, which starts at `main`
 - All 352 known positions that were checked have a drawn mark in the pictures.
 - `.venv/bin/python -B -m pytest -v -p no:cacheprovider -o faulthandler_timeout=120`, the whole offline suite, once, with a limit of 10 minutes: 739 passed, 0 failed, 2 deselected (live tests), in 109 seconds. Only documentation changed after this run.
 - Not run: acceptance, recovery, mutation and stress tests.
+
+## 2026-12-14 — Delegation benchmark for Claude Desktop, built offline
+
+Built on the branch `claude-desktop-benchmark-20261214`, which starts at `main` (`16b1a6b`). Only a benchmark, its tests and documentation were added. No change to `orchestra/`, the prompts, the settings, the caps, the database schema or the dependencies. **No run in Claude Desktop was made, no provider was called, and there is no result.**
+
+### Built
+
+- `benchmarks/cold_store.py`: four made-up sources, the question, the answer form and a key with 22 checks.
+- `benchmarks/delegation.py`: the two prompts, a guide for one run by hand in Claude Desktop, and the scorer. It reads the database of the server without writing to it.
+- `DELEGATION_BENCHMARK.md`: the steps, the conditions for accepting the workflow, and what cannot be measured.
+- `tests/delegation_stub.py`: the real MCP server with simulated DeepSeek answers, for the tests.
+
+### Decided
+
+- Both runs are made by hand. An earlier draft, which was never committed, used the `claude` command and an Anthropic API key. It was dropped, because another program than Claude Desktop is not the workflow that this project is for.
+- The use of Claude is shown as "not itemized". Claude Desktop runs on a subscription, and Orchestra does not see its tokens.
+
+### Found on the way
+
+- The evidence check compares a quote with the text that Claude sent to the worker, not with the original. A number that Claude copies wrongly can therefore become `sourced`. The benchmark counts this. Nothing was changed.
+- `tests/acceptance/run_phase2_mcp.py` expects 14 tools, but the server has 15 since Phase 3.4. It was read, not run, and not changed.
+
+### Checks (commands and results)
+
+- The tests of the guide and the scorer were written first and failed. Then 28 parts were broken one at a time. Four breaks were not noticed: the mark for a run in which no worker finished, the mark for runs with different texts, the choice of the last answer in a reply, and one sentence of the question. Tests for these were added, and then all four were noticed.
+- `.venv/bin/python -B -m pytest -v -p no:cacheprovider -o faulthandler_timeout=120`, the whole offline suite, with a limit of 10 minutes: 804 passed, 0 failed, 2 deselected (live tests), in 113 seconds. Only this line changed after the run.
+- Not run: anything in Claude Desktop, and the acceptance, recovery and stress tests.
