@@ -1,8 +1,9 @@
 """Delegation in Claude Desktop against Claude alone, run by hand. DELEGATION_BENCHMARK.md explains the steps and the limits.
 
-Nothing here can drive Claude Desktop, and nothing pretends to. The owner sends two prompts there: one asks Claude to
-delegate through the MCP server of this project, the other does not. This program gives the prompts, times the runs and
-scores what comes back: the final answer by a key, and the delegated work by the server's own records.
+Nothing here can drive Claude Desktop, and nothing pretends to. The owner sends two prompts there, each with all the
+sources: one asks Claude to delegate parts of the work through the MCP server of this project, the other does not. This
+program gives the prompts, times the runs, keeps the owner's readings of the session meter and scores what comes back:
+the final answer by a key, and the delegated work by the server's own records.
 
 - `python -m benchmarks.delegation show` prints both prompts.
 - `... run delegated DIR` and `... run claude-only DIR` guide one run and save it in DIR.
@@ -23,6 +24,7 @@ import sys
 from collections import Counter
 from contextlib import suppress
 from datetime import datetime, timedelta, timezone
+from itertools import pairwise
 from pathlib import Path
 
 from benchmarks.claims import _numbers
@@ -33,8 +35,10 @@ from orchestra import budget, config, quality
 from orchestra.database import ReadOnlyStore, Store
 
 ARMS = ("delegated", "claude-only")
-DELEGATE = """Use the ai-orchestra tools for this. Create a project with the name "{project}" and delegate the reading of the sources to its DeepSeek workers. How you split the work is your decision. Wait until the plan is settled, check what the workers found, and then combine it into the answer. The answer is your responsibility."""
+DELEGATE = """Use the ai-orchestra tools for this. Create a project with the name "{project}" and delegate parts of the work to its DeepSeek workers. Read and analyze all the sources yourself first. Then decide how to split the task, and delegate the subtasks that suit a worker, each with the source text that it needs. Wait until the plan is settled, review what the workers found against the sources, and assemble the final answer. The answer is your responsibility."""
 NOT_ITEMIZED = "not itemized"
+SESSION = timedelta(hours=5)
+TYPED = timedelta(minutes=10)  # how far two readings of one reset may differ; a new session ends hours later
 
 
 def sentences(text: str) -> list[str]:
@@ -195,6 +199,72 @@ def times(store: Store, project_id: str, plan_ids: list[str], sent: datetime, fi
         ("before the first plan", planned - sent), ("workers", done - planned), ("after the last worker", finished - done))}
 
 
+# --- the session meter in Settings > Usage ------------------------------------------------
+
+def reset_time(shown: str, now: datetime) -> datetime:
+    """When the session ends, from the text of the page: the time that is left, or a clock time on this Mac."""
+    text = re.sub(r"^(resets?)?\s*(in|at)?\s*", "", shown.strip().lower()).replace(".", "")
+    if left := re.fullmatch(r"(?:(\d+)\s*h\w*)?\s*(?:(\d+)\s*m\w*)?", text):
+        reset = now + timedelta(hours=int(left[1] or 0), minutes=int(left[2] or 0))
+    elif (clock := re.fullmatch(r"(\d{1,2})(?::(\d\d))?\s*([ap]m)?", text)) and (clock[2] or clock[3]):
+        hour = int(clock[1])
+        if clock[3]:
+            hour = hour % 12 + 12 * (clock[3] == "pm") if 1 <= hour <= 12 else 24  # 24 is refused by replace()
+        reset = now.astimezone().replace(hour=hour, minute=int(clock[2] or 0), second=0, microsecond=0)
+        reset += timedelta(days=reset <= now)
+    else:
+        raise ValueError('the reset has to look like "3 hr 12 min" or "5:40 PM"')
+    if not now < reset <= now + SESSION + TYPED:
+        raise ValueError("a 5-hour session ends within the next 5 hours")
+    return reset
+
+
+def reading(used: str, shown: str, now: datetime) -> dict:
+    percent = re.fullmatch(r"(\d{1,3}(?:\.\d+)?)\s*%?(?:\s*used)?", used.strip().lower())
+    if not percent or float(percent[1]) > 100:
+        raise ValueError("the used percentage has to be a number from 0 to 100")
+    return {"used_percent": float(percent[1]), "at": now.isoformat(), "reset": reset_time(shown, now).isoformat(),
+            "reset_as_shown": shown.strip()}
+
+
+def contaminated(runs: list[dict]) -> list[str]:
+    """Why the session meter does not show the use of these runs, which were made one after the other."""
+    readings = [r["meter"][when] for r in runs for when in ("before", "after") if when in r["meter"]]
+    why = []
+    if any(abs(_time(r["reset"]) - _time(readings[0]["reset"])) > TYPED for r in readings):
+        why.append("the readings are not from the same 5-hour session")
+    if any(later["used_percent"] < earlier["used_percent"] for earlier, later in pairwise(readings)):
+        why.append("the meter went down")
+    if any(one["meter"]["after"]["used_percent"] != other["meter"]["before"]["used_percent"] for one, other in pairwise(runs)):
+        why.append("the meter moved between the two runs")
+    if any(r["used_percent"] >= 100 for r in readings):
+        why.append("the meter reached 100% and cannot show more")
+    if any(r["meter"].get("other_use", "no") != "no" for r in runs):
+        why.append("Claude was used for something else, or nobody confirmed that it was not")
+    return why
+
+
+def unlike(runs: list[dict]) -> list[str]:
+    """Which conditions were not the same in these runs, or not confirmed."""
+    why = []
+    if len({(r["conditions_sha256"], r["settings"].lower()) for r in runs}) > 1:
+        why.append("different texts or settings in Claude Desktop")
+    if any(r["others_off"] != "yes" for r in runs):
+        why.append("web search, memory, past chats and other connectors were not confirmed to be off")
+    return why
+
+
+def pairs(runs: list[dict]) -> list[list[dict]]:
+    """A run completes the pair of the run just before it if that one is alone and of the other kind."""
+    made: list[list[dict]] = []
+    for r in runs:
+        if made and len(made[-1]) == 1 and made[-1][0]["arm"] != r["arm"]:
+            made[-1].append(r)
+        else:
+            made.append([r])
+    return made
+
+
 # --- a run ---------------------------------------------------------------------------
 
 def prompt(arm: str, project: str) -> str:
@@ -206,35 +276,41 @@ def digest() -> str:
     return hashlib.sha256(json.dumps([*(prompt(arm, "") for arm in ARMS), FACTS, RANKING], sort_keys=True).encode()).hexdigest()
 
 
-def save(out: Path, arm: str, project: str | None, sent: datetime, finished: datetime, reply: str, settings: str,
-         others_off: str) -> Path:
-    number = 1 + max((int(p.name.split("-")[0]) for p in out.glob("[0-9]*-*.json")), default=0)
-    path = out / f"{number}-{arm}.json"
-    path.write_text(json.dumps({
-        "arm": arm, "number": number, "project": project, "sent": sent.isoformat(), "finished": finished.isoformat(),
-        "settings": settings, "others_off": others_off, "conditions_sha256": digest(), "reply": reply},
-        indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+def _saved(out: Path) -> list[dict]:
+    return sorted((json.loads(p.read_text(encoding="utf-8")) for p in out.glob("[0-9]*-*.json")), key=lambda r: r["number"])
+
+
+def save(out: Path, record: dict) -> Path:
+    number = 1 + max((r["number"] for r in _saved(out)), default=0)
+    path = out / f"{number}-{record['arm']}.json"
+    path.write_text(json.dumps({"number": number} | record, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     return path
 
 
-def steps(arm: str, project: str | None) -> str:
-    """What the owner does in Claude Desktop before sending. The names of its switches can differ between versions."""
+def steps(arm: str, project: str | None, first: dict | None) -> str:
+    """What the owner does before the prompt is sent. The names in Claude Desktop can differ between versions."""
     if arm == "delegated":
         currency, cap, _ = budget.cap(config.load(), "deepseek")
-        server = f"""3. Leave ai-orchestra on and every other connector off. If Claude Desktop asks before it uses a tool, allow only
+        server = f"""4. Leave ai-orchestra on and every other connector off. If Claude Desktop asks before it uses a tool, allow only
    create_project, submit_plan, delegate_task, get_plan, get_task and get_evidence.
    Allow them at once: the time until you click counts in the run.
    This run is paid: the workers call DeepSeek, up to the daily cap of {currency} {cap:g} for the project "{project}".
    It is recorded in the database of the server that Claude Desktop uses, like any other work."""
     else:
-        server = """3. Switch ai-orchestra off for this chat, and every other connector too."""
+        server = """4. Switch ai-orchestra off for this chat, and every other connector too."""
+    pair = (f"This run completes the pair of run {first['number']}. Model and setting there: {first['settings']}." if first else
+            "This run starts a new pair. One pair is a pilot: it is not a general performance claim.")
     return f"""== {arm} run, in Claude Desktop ==
-The prompt is on the clipboard now.
-1. Open a new chat, outside any Claude project.
-2. Choose the same model and thinking setting as in the other run. Switch off web search, memory and the search in past
-   chats: the second run could find the answer of the first.
+{pair}
+1. Use Claude for nothing else from the first reading of the pair to the last one. The meter is shared: claude.ai, the
+   phone, Claude Code, other chats and scheduled tasks all move it. Stop what is running.
+   Both runs have to fit into the same 5-hour session. If Settings > Usage shows no reset, no session is running: send
+   one short message in another chat first.
+2. Open a new chat for this run only, outside any Claude project.
+3. Choose the same model and thinking or effort setting for both runs. Switch off web search, memory and the search in
+   past chats: the second run could find the answer of the first.
 {server}
-4. Paste the prompt. Do not add anything, and do not answer questions about the task.
+Do not send anything yet.
 """
 
 
@@ -254,26 +330,51 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _read_meter(when: str) -> dict:
+    print(f"\nReading {when} the run: open Settings > Usage in Claude Desktop, make sure that it is up to date, and look at\n"
+          "the current session, not at the weekly limits.")
+    while True:
+        try:
+            used, now = input("Percentage shown as used: "), _now()
+            got = reading(used, input('Reset as shown, for example "3 hr 12 min" or "5:40 PM": '), now)
+        except ValueError as e:
+            print(f"That cannot be right: {e}. Read both values again.")
+        else:
+            print(f"Noted: {_shown(got)}.")
+            return got
+
+
 def run(arm: str, out: Path) -> Path:
     if not _terminal():
         raise ValueError("a run needs a person in Terminal, who sends the prompt in Claude Desktop")
     out.mkdir(parents=True, exist_ok=True)
     project = f"Delegation benchmark {_now().astimezone():%Y-%m-%d %H.%M.%S}" if arm == "delegated" else None
-    told = steps(arm, project)
+    first = pairs([*_saved(out), {"arm": arm}])[-1][:-1]
+    print(steps(arm, project, first[0] if first else None))
+    record = {"arm": arm, "project": project, "conditions_sha256": digest(),
+              "settings": input("Model and thinking or effort setting that Claude Desktop shows: ").strip(),
+              "others_off": input("Are web search, memory, past chats and other connectors off (yes or no)? ").strip().lower(),
+              "meter": {"before": _read_meter("before")}}
+    if why := contaminated([*first, record]) + unlike([*first, record]):
+        print(f"\nThis pair cannot be a valid comparison any more: {'; '.join(why)}.")
+        if input("Type go to make the run anyway, or press Enter to stop: ").strip().lower() != "go":
+            raise ValueError("stopped, and nothing was sent. Correct the cause and try again, or begin a new pair with another DIR")
     _copy(prompt(arm, project or ""))
-    print(told)
+    print("\nThe prompt is on the clipboard. Paste it into the new chat. Do not add anything, and do not answer questions about the task.")
     input("Press Enter at the moment you send the prompt. ")
     sent = _now()
     input("Press Enter at the moment the reply is complete. ")
-    finished = _now()
+    record |= {"sent": sent.isoformat(), "finished": _now().isoformat()}
+    record["meter"]["after"] = _read_meter("after")
+    record["meter"]["other_use"] = input(
+        f"Was Claude used for anything else, on any device, since the {'first reading of this pair' if first else 'reading before this run'}"
+        " (yes or no)? ").strip().lower()
     input("Copy the whole reply with the copy button under it, then press Enter. ")
-    reply = _pasted()
-    while answer_in(reply) is None and input("The clipboard holds no answer in the asked form. Copy the reply and press Enter,"
-                                             " or type keep to save it as it is: ").strip() != "keep":
-        reply = _pasted()
-    settings = input("Model and thinking setting that Claude Desktop shows: ").strip()
-    others_off = input("Were web search, memory, past chats and other connectors off (yes or no)? ").strip().lower()
-    return save(out, arm, project, sent, finished, reply, settings, others_off)
+    record["reply"] = _pasted()
+    while answer_in(record["reply"]) is None and input("The clipboard holds no answer in the asked form. Copy the reply and press"
+                                                       " Enter, or type keep to save it as it is: ").strip() != "keep":
+        record["reply"] = _pasted()
+    return save(out, record)
 
 
 # --- what is shown ---------------------------------------------------------------------
@@ -281,7 +382,7 @@ def run(arm: str, out: Path) -> Path:
 def score(record: dict, store: Store | None) -> dict:
     sent, finished = _time(record["sent"]), _time(record["finished"])
     answer = answer_in(record["reply"])
-    made = {k: record[k] for k in ("arm", "number", "project", "settings", "others_off", "conditions_sha256")} | {
+    made = {k: record[k] for k in ("arm", "number", "project", "settings", "others_off", "conditions_sha256", "meter")} | {
         "answered": answer is not None, "seconds": round((finished - sent).total_seconds(), 2), "final": final(answer)}
     project = next((p for p in store.list_projects() if p["name"] == record["project"]), None) if store else None
     if project and (plans := [p["id"] for p in store.list_plans(project["id"])]):
@@ -292,24 +393,59 @@ def score(record: dict, store: Store | None) -> dict:
 
 
 def scores(out: Path) -> list[dict]:
-    records = [json.loads(p.read_text(encoding="utf-8")) for p in out.glob("[0-9]*-*.json")]
-    if not records:
+    if not (records := _saved(out)):
         raise ValueError(f"there is no recorded run in {out}")
     store = ReadOnlyStore(config.load().db_path) if any(r["arm"] == "delegated" for r in records) else None
-    return [score(r, store if r["arm"] == "delegated" else None) for r in sorted(records, key=lambda r: r["number"])]
+    return [score(r, store if r["arm"] == "delegated" else None) for r in records]
+
+
+def _shown(got: dict) -> str:
+    """One reading, in the time of this Mac."""
+    return (f"{got['used_percent']:g}% used at {_time(got['at']).astimezone():%H:%M}, reset {_time(got['reset']).astimezone():%H:%M}"
+            f" (shown as: {got['reset_as_shown']})")
+
+
+def _change(s: dict) -> float:
+    """By how many points the display of the session meter moved in this run."""
+    return round(s["meter"]["after"]["used_percent"] - s["meter"]["before"]["used_percent"], 2)
+
+
+def _alone(s: dict) -> str | None:
+    """Why a run that should have been delegated was not."""
+    if s["arm"] == "delegated" and "split" not in s:
+        return f"the database has no plan in a project named {s['project']!r}, so this answer is Claude's own"
+    if "split" in s and not s["workers"]["statuses"].get("COMPLETED"):
+        return "no worker finished a task, so this answer is Claude's own"
+    return None
+
+
+def _valid(pair: list[dict]) -> bool:
+    return len(pair) == 2 and not (contaminated(pair) or unlike(pair) or any(map(_alone, pair)))
+
+
+def _compared(number: int, pair: list[dict]) -> str:
+    name = f"PAIR {number} (run{'s' * (len(pair) > 1)} {' and '.join(str(s['number']) for s in pair)})"
+    if why := contaminated(pair):
+        return f"{name}: CONTAMINATED, so this is no valid comparison: {'; '.join(why)}."
+    if len(pair) == 1:
+        return f"{name}: INCOMPLETE. The run of the other kind is missing."
+    if not _valid(pair):
+        return f"{name}: NOT COMPARABLE: {'; '.join(unlike(pair) or ['the delegated run was not delegated'])}."
+    change = {s["arm"]: _change(s) for s in pair}
+    apart = round(change["delegated"] - change["claude-only"], 2)
+    return (f"{name}: displayed quota-use change: " + ", ".join(f"{arm} {change[arm]:+g} points" for arm in ARMS) + ". " + (
+        f"The delegated run moved the display {abs(apart):g} points {'less' if apart < 0 else 'more'}." if abs(apart) >= 2 else
+        "That is too close to tell apart.") + " With whole percents, a change can be off by 1 point and the difference by 2.")
 
 
 def _notes(s: dict) -> list[tuple[str, list]]:
     """What stands under the table for one run."""
-    notes = []
-    if s["arm"] == "delegated" and "split" not in s:
-        notes.append(("NOT A DELEGATED RUN", [f"the database has no plan in a project named {s['project']!r}, so this answer is Claude's own"]))
-    elif "split" in s and not s["workers"]["statuses"].get("COMPLETED"):
-        notes.append(("NOT A DELEGATED RUN", ["no worker finished a task, so this answer is Claude's own"]))
+    notes = [("NOT A DELEGATED RUN", [why])] if (why := _alone(s)) else []
     if not s["answered"]:
         notes.append(("answer", ["the reply holds no readable answer"]))
-    if s["others_off"] != "yes":
-        notes.append(("conditions", ["web search, memory, past chats and other connectors were not confirmed to be off"]))
+    notes += [("conditions not met", unlike([s])),
+              ("session meter", [f"{when}: {_shown(s['meter'][when])}" for when in ("before", "after")]),
+              ("Claude used for anything else", [s["meter"]["other_use"] or "not answered"])]
     notes += [("settings, as typed by the owner", [s["settings"] or "none"]),
               ("not right", [k for k, ok in s["final"]["checks"].items() if not ok]), ("invented", s["final"]["invented"]),
               ("numbers in the summary without a basis", s["final"]["summary_numbers"])]
@@ -333,6 +469,7 @@ def table(made: list[dict]) -> str:
             ("other disagreements named", lambda s: s["final"]["other_disagreements"]),
             ("seconds, by the owner's key presses", lambda s: s["seconds"]),
             *((f"  {name}", lambda s, name=name: s["times"][name]) for name in ("before the first plan", "workers", "after the last worker")),
+            ("Claude: displayed quota-use change", lambda s: "not valid" if contaminated([s]) else f"{_change(s):+g} points"),
             ("Claude: tokens and cost", lambda s: NOT_ITEMIZED),
             ("DeepSeek: calls, retries", lambda s: f"{s['deepseek']['calls']}, {s['deepseek']['retries']}"),
             ("DeepSeek: input tokens, of them cached", lambda s: f"{s['deepseek']['input_tokens'] + s['deepseek']['cached_tokens']}, {s['deepseek']['cached_tokens']}"),
@@ -352,11 +489,18 @@ def table(made: list[dict]) -> str:
         except KeyError:  # nothing was delegated
             return "-"
     lines = [f"{label:40}" + "".join(f"{cell(show, s):>16}" for s in made) for label, show in rows]
-    if len({(s["conditions_sha256"], s["settings"].lower()) for s in made}) > 1:
-        lines += ["", "NOT COMPARABLE: the runs had different texts or different settings in Claude Desktop."]
+    lines += ["", *(_compared(number, pair) for number, pair in enumerate(pairs(made), 1))]
+    valid = [pair for pair in pairs(made) if _valid(pair)]
+    if len(valid) < 2:
+        lines.append(f"PILOT: {'one' if valid else 'no'} valid pair. This is not a general performance claim.")
+    else:
+        lines.append(f"{len(valid)} valid pairs of one small task. This is not a general performance claim.")
+        if unlike(sum(valid, [])):
+            lines.append("The pairs had different texts or settings, so do not put them together.")
     for s in made:
         lines += ["", f"{s['arm']} {s['number']}", *(f"  {label}: {'; '.join(map(str, values))}" for label, values in _notes(s) if values)]
-    return "\n".join([*lines, "", "Claude Desktop runs on a subscription. Orchestra does not see its tokens or their cost, so none are given here."])
+    return "\n".join([*lines, "", "The quota-use change is what Claude Desktop displays for the 5-hour session, typed in by a person. It is not a count",
+                      "of tokens and not a cost. Claude Desktop runs on a subscription, and Orchestra does not see its tokens or their cost."])
 
 
 def main(argv: list[str] | None = None) -> int:

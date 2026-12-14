@@ -773,7 +773,13 @@ Built on the branch `claude-desktop-benchmark-20261214`, which starts at `main` 
 ### Decided
 
 - Both runs are made by hand. An earlier draft, which was never committed, used the `claude` command and an Anthropic API key. It was dropped, because another program than Claude Desktop is not the workflow that this project is for.
-- The use of Claude is shown as "not itemized". Claude Desktop runs on a subscription, and Orchestra does not see its tokens.
+- The tokens and the cost of Claude are shown as "not itemized". Claude Desktop runs on a subscription, and Orchestra does not see its tokens.
+
+### Added after the first review
+
+- The prompt of the delegated run now describes the intended workflow: Claude reads and analyzes all the sources, decides on the split, delegates suitable parts, reviews the results and assembles the answer.
+- The guide asks for the used percentage and the reset of the 5-hour session in Settings > Usage before and after each run, and saves them with the time. The report shows the change as the displayed quota-use change, not as tokens or a cost.
+- Two runs make a pair. A pair is marked as contaminated when its readings are not from one session, do not follow from each other, or when Claude was used for something else. The guide stops before a paid run when the pair is spoiled already. One valid pair is labelled as a pilot.
 
 ### Found on the way
 
@@ -783,5 +789,6 @@ Built on the branch `claude-desktop-benchmark-20261214`, which starts at `main` 
 ### Checks (commands and results)
 
 - The tests of the guide and the scorer were written first and failed. Then 28 parts were broken one at a time. Four breaks were not noticed: the mark for a run in which no worker finished, the mark for runs with different texts, the choice of the last answer in a reply, and one sentence of the question. Tests for these were added, and then all four were noticed.
-- `.venv/bin/python -B -m pytest -v -p no:cacheprovider -o faulthandler_timeout=120`, the whole offline suite, with a limit of 10 minutes: 804 passed, 0 failed, 2 deselected (live tests), in 113 seconds. Only this line changed after the run.
+- The same was done for the meter, the pairs and the guide after the review: tests first, then 32 breaks, and all of them were noticed.
+- `.venv/bin/python -B -m pytest -v -p no:cacheprovider -o faulthandler_timeout=120`, the whole offline suite, with a limit of 10 minutes: 804 passed for the first version. After the review, once: 859 passed, 0 failed, 2 deselected (live tests), in 185 seconds. Only this line changed after the run.
 - Not run: anything in Claude Desktop, and the acceptance, recovery and stress tests.

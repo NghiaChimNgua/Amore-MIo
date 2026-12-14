@@ -233,6 +233,7 @@ def test_the_prompts_differ_only_in_the_delegation():
     delegated, alone = bench.prompt("delegated", "P 1"), bench.prompt("claude-only", "P 1")
     assert delegated.replace(bench.DELEGATE.format(project="P 1") + "\n\n", "") == alone
     assert case.QUESTION in alone and case.ANSWER_FORM in alone and case.pack() in alone
+    assert "Read and analyze all the sources yourself first" in delegated and "review" in delegated  # Claude keeps the whole pack
     assert "answer null: never guess" in alone  # one check of the key is a fact that no source states
     assert "P 1" not in alone and "orchestra" not in alone.lower() and "deepseek" not in alone.lower()
 
@@ -241,6 +242,18 @@ def test_the_prompts_differ_only_in_the_delegation():
 
 SERVER = [sys.executable, "-B", str(Path(__file__).with_name("delegation_stub.py"))]
 SENT = datetime(2026, 12, 14, 9, 0, tzinfo=timezone.utc)
+RESET = SENT + timedelta(hours=4)
+
+
+def made(arm, used=(10, 14), project=None, sent=SENT, finished=None, reply=None, settings="Opus 5.5, high", off="yes",
+         resets=(RESET, RESET), other="no"):
+    """The record of a run as the guide saves it."""
+    finished = finished or sent + timedelta(minutes=1)
+    before, after = ({"used_percent": u, "at": at.isoformat(), "reset": reset.isoformat(), "reset_as_shown": "as shown"}
+                     for u, at, reset in zip(used, (sent, finished), resets))
+    return {"arm": arm, "project": project, "settings": settings, "others_off": off, "conditions_sha256": bench.digest(),
+            "meter": {"before": before, "after": after, "other_use": other}, "sent": sent.isoformat(),
+            "finished": finished.isoformat(), "reply": json.dumps(perfect()) if reply is None else reply}
 
 
 @pytest.fixture
@@ -249,7 +262,7 @@ def run(root, tmp_path, monkeypatch):
     out = tmp_path / "results"
     out.mkdir()
 
-    async def made(goes_wrong="", answer=None, change=lambda text: text, project="Delegation benchmark 1", plans=1):
+    async def delegate(goes_wrong="", answer=None, change=lambda text: text, project="Delegation benchmark 1", plans=1):
         env = {"ORCHESTRA_ROOT": str(root), "PATH": os.environ["PATH"], "HOME": os.environ["HOME"], "STUB": goes_wrong,
                "PYTHONPATH": str(config.PROJECT_ROOT)}
         sent = datetime.now(timezone.utc)
@@ -263,11 +276,12 @@ def run(root, tmp_path, monkeypatch):
                 plan = await call("submit_plan", project_id=created["id"], goal="Choose a town", tasks=tasks)
                 while not plan["settled"]:
                     plan = await call("get_plan", plan_id=plan["plan_id"], wait_s=20)
-        bench.save(out, "delegated", "Delegation benchmark 1", sent, datetime.now(timezone.utc) + timedelta(seconds=60),
-                   "```json\n" + json.dumps(answer or perfect()) + "\n```", "Opus 5.5, high", "yes")
+        bench.save(out, made("delegated", project="Delegation benchmark 1", sent=sent,
+                             finished=datetime.now(timezone.utc) + timedelta(seconds=60),
+                             reply="```json\n" + json.dumps(answer or perfect()) + "\n```"))
         return bench.scores(out)[-1]
-    made.out = out
-    return made
+    delegate.out = out
+    return delegate
 
 
 def passed(score):
@@ -348,48 +362,181 @@ async def test_scoring_does_not_write_to_the_database(run, root):
 
 
 def test_a_claude_only_run_is_scored_without_any_database(root, tmp_path):
-    bench.save(tmp_path, "claude-only", None, SENT, SENT + timedelta(seconds=90.5), json.dumps(perfect()), "Opus 5.5, high", "yes")
+    bench.save(tmp_path, made("claude-only", finished=SENT + timedelta(seconds=90.5)))
     got, = bench.scores(tmp_path)
     assert passed(got) == 22 and got["seconds"] == 90.5 and not (root / "storage").exists()
 
 
+# --- the session meter of Claude Desktop ------------------------------------------------------------
+
+@pytest.mark.parametrize("shown, minutes", [
+    ("3 hr 12 min", 192), ("Resets in 3 hr 12 min", 192), ("in 45 min", 45), ("2 hours", 120), ("1h 5m", 65), ("4 HR 59 MIN", 299)])
+def test_the_time_until_the_reset_is_read_as_the_page_shows_it(shown, minutes):
+    assert bench.reset_time(shown, SENT) == SENT + timedelta(minutes=minutes)
+
+
+def test_a_clock_time_of_the_reset_is_the_next_one():
+    now = datetime(2026, 12, 14, 23, 10).astimezone()  # the time zone of this Mac
+    for shown in ("1:30 AM", "01:30", "Resets at 1:30 am", "1:30 a.m."):
+        assert bench.reset_time(shown, now) == datetime(2026, 12, 15, 1, 30).astimezone()
+    assert bench.reset_time("5 PM", datetime(2026, 12, 14, 12, 5).astimezone()) == datetime(2026, 12, 14, 17, 0).astimezone()
+    assert bench.reset_time("12:30 AM", now) == datetime(2026, 12, 15, 0, 30).astimezone()
+
+
+@pytest.mark.parametrize("shown", ["", "soon", "0 min", "6 hr", "5", "25:00", "11:75 PM", "13 PM", "Thu 3:00 PM", "11:05 PM",
+                                   "Starts when a message is sent"])
+def test_a_reset_that_no_5_hour_session_can_have_is_refused(shown):
+    with pytest.raises(ValueError):
+        bench.reset_time(shown, datetime(2026, 12, 14, 23, 10).astimezone())
+
+
+@pytest.mark.parametrize("used", ["", "-3", "101", "a lot", "88% left", "88% remaining", "1e1", "nan"])
+def test_a_percentage_that_is_not_the_used_one_is_refused(used):
+    with pytest.raises(ValueError):
+        bench.reading(used, "3 hr", SENT)
+
+
+def test_a_reading_keeps_what_was_shown_and_when():
+    assert bench.reading("12% used", "3 hr 12 min", SENT) == {
+        "used_percent": 12, "at": SENT.isoformat(), "reset": (SENT + timedelta(minutes=192)).isoformat(), "reset_as_shown": "3 hr 12 min"}
+    assert bench.reading(" 0 % ", "3 hr", SENT)["used_percent"] == 0 and bench.reading("12.5", "3 hr", SENT)["used_percent"] == 12.5
+
+
+LATER = RESET + timedelta(hours=5)
+
+
+@pytest.mark.parametrize("first, second, reason", [
+    ({}, {"used": (14, 20), "resets": (RESET, LATER)}, "same 5-hour session"),
+    ({}, {"used": (14, 20), "resets": (LATER, LATER)}, "same 5-hour session"),
+    ({"resets": (RESET, LATER)}, {"used": (14, 20), "resets": (LATER, LATER)}, "same 5-hour session"),
+    ({}, {"used": (14, 13)}, "went down"),
+    ({}, {"used": (15, 20)}, "between the two runs"),
+    ({}, {"used": (14, 20), "other": "yes"}, "something else"),
+    ({"other": ""}, {"used": (14, 20)}, "something else"),
+    ({}, {"used": (14, 100)}, "100%"),
+])
+def test_a_pair_is_contaminated_when_the_meter_cannot_show_its_use(tmp_path, no_server, first, second, reason):
+    bench.save(tmp_path, made("delegated", **first))
+    bench.save(tmp_path, made("claude-only", sent=SENT + timedelta(minutes=9), **second))
+    shown = bench.table(bench.scores(tmp_path))
+    assert "PAIR 1 (runs 1 and 2): CONTAMINATED" in shown and reason in shown
+    assert "points less" not in shown and "points more" not in shown and "too close" not in shown
+
+
+def test_a_reset_that_is_typed_a_few_minutes_off_is_the_same_session():
+    runs = [made("delegated", resets=(RESET, RESET + timedelta(minutes=4))), made("claude-only", used=(14, 20), resets=(RESET - timedelta(minutes=3), RESET))]
+    assert bench.contaminated(runs) == []
+
+
+@pytest.fixture
+def no_server(root, monkeypatch):
+    """No records of a server: only the saved runs are read."""
+    monkeypatch.setattr(bench, "ReadOnlyStore", lambda path: None)
+
+
+@pytest.fixture
+def worked(no_server, monkeypatch):
+    """Every delegated run counts as one, so that a pair can be tested without a server."""
+    monkeypatch.setattr(bench, "_alone", lambda s: None)
+
+
+def report(out, *records):
+    for number, record in enumerate(records):
+        bench.save(out, record)
+    return bench.table(bench.scores(out))
+
+
+def test_a_valid_pair_shows_both_changes_and_is_called_a_pilot(tmp_path, worked):
+    shown = report(tmp_path, made("delegated", (10, 13)), made("claude-only", (13, 19)))
+    assert "PAIR 1 (runs 1 and 2): displayed quota-use change: delegated +3 points, claude-only +6 points." in shown
+    assert "The delegated run moved the display 3 points less" in shown
+    assert "PILOT" in shown and "not a general performance claim" in shown
+    assert re.search(r"Claude: displayed quota-use change +\+3 points +\+6 points", shown)
+    assert "2 pairs" not in shown and "CONTAMINATED" not in shown and "NOT COMPARABLE" not in shown
+
+
+def test_the_order_of_the_runs_does_not_change_the_difference(tmp_path, worked):
+    shown = report(tmp_path, made("claude-only", (10, 12)), made("delegated", (12, 17)))
+    assert "delegated +5 points, claude-only +2 points" in shown and "The delegated run moved the display 3 points more" in shown
+
+
+@pytest.mark.parametrize("second", [(13, 16), (13, 17), (13, 15)])
+def test_a_difference_within_the_rounding_of_the_display_is_no_difference(tmp_path, worked, second):
+    shown = report(tmp_path, made("delegated", (10, 13)), made("claude-only", second))
+    assert "too close" in shown and "points less" not in shown and "points more" not in shown
+
+
+def test_the_readings_are_in_the_report_so_that_they_can_be_checked(tmp_path, worked):
+    shown = report(tmp_path, made("delegated", (10, 13)), made("claude-only", (13, 19)))
+    clock = f"{SENT.astimezone():%H:%M}"
+    assert f"before: 10% used at {clock}, reset {RESET.astimezone():%H:%M} (shown as: as shown)" in shown and "after: 19% used at" in shown
+
+
+def test_a_run_whose_meter_was_reset_shows_no_change(tmp_path):
+    shown = report(tmp_path, made("claude-only", (60, 4), resets=(RESET, LATER)))
+    assert re.search(r"Claude: displayed quota-use change +not valid", shown) and "-56" not in shown
+
+
+def test_runs_are_paired_in_the_order_they_were_made():
+    arms = ["delegated", "claude-only", "claude-only", "delegated", "delegated", "delegated", "claude-only"]
+    assert [[r["arm"] for r in pair] for pair in bench.pairs([{"arm": arm} for arm in arms])] == [
+        ["delegated", "claude-only"], ["claude-only", "delegated"], ["delegated"], ["delegated", "claude-only"]]
+
+
+def test_a_single_run_is_an_incomplete_pair(tmp_path):
+    shown = report(tmp_path, made("claude-only"))
+    assert "PAIR 1 (run 1): INCOMPLETE" in shown and "no valid pair" in shown
+
+
+def test_several_valid_pairs_are_no_pilot_and_still_no_general_claim(tmp_path, worked):
+    shown = report(tmp_path, made("delegated", (10, 13)), made("claude-only", (13, 19)), made("claude-only", (19, 24)), made("delegated", (24, 29)))
+    assert "PAIR 2 (runs 3 and 4)" in shown and "PILOT" not in shown
+    assert "2 valid pairs" in shown and "not a general performance claim" in shown
+
+
+def test_a_contaminated_pair_does_not_count_towards_the_valid_ones(tmp_path, worked):
+    shown = report(tmp_path, made("delegated", (10, 13)), made("claude-only", (13, 19)), made("claude-only", (19, 24), other="yes"), made("delegated", (24, 29)))
+    assert "PILOT" in shown and "CONTAMINATED" in shown
+
+
 # --- what the report says about Claude ------------------------------------------------------------
 
-def saved(out, arm, settings="Opus 5.5, high", off="yes", reply=None, minutes=0):
-    bench.save(out, arm, None, SENT + timedelta(minutes=minutes), SENT + timedelta(minutes=minutes + 1),
-               json.dumps(perfect()) if reply is None else reply, settings, off)
-
-
-def test_the_use_of_claude_is_shown_as_not_itemized_and_never_as_a_cost(tmp_path):
-    saved(tmp_path, "claude-only")
-    shown = bench.table(bench.scores(tmp_path))
+def test_no_tokens_and_no_cost_are_given_for_claude(tmp_path):
+    shown = report(tmp_path, made("claude-only"))
     assert re.search(r"Claude: tokens and cost +not itemized", shown) and "$" not in shown
-    assert "subscription" in shown
+    assert "subscription" in shown and "not a count of tokens and not a cost" in " ".join(shown.split())
 
 
-def test_runs_under_other_conditions_are_called_not_comparable(tmp_path):
-    saved(tmp_path, "claude-only")
-    saved(tmp_path, "claude-only", minutes=5)
-    assert "NOT COMPARABLE" not in bench.table(bench.scores(tmp_path))
-    saved(tmp_path, "claude-only", settings="Sonnet 5.5", minutes=10)
-    assert "NOT COMPARABLE" in (shown := bench.table(bench.scores(tmp_path))) and "Sonnet 5.5" in shown
+@pytest.mark.parametrize("change", [{"settings": "Sonnet 5.5"}, {"off": "no"}, {"off": ""}])
+def test_a_pair_under_other_conditions_is_not_comparable(tmp_path, worked, change):
+    shown = report(tmp_path, made("delegated", (10, 13)), made("claude-only", (13, 19), **change))
+    assert "PAIR 1 (runs 1 and 2): NOT COMPARABLE" in shown and "points less" not in shown and "no valid pair" in shown
 
 
-def test_runs_with_other_texts_are_called_not_comparable(tmp_path, monkeypatch):
-    saved(tmp_path, "claude-only")
+def test_a_pair_with_other_texts_is_not_comparable(tmp_path, worked):
+    other = made("claude-only", (13, 19)) | {"conditions_sha256": "other"}
+    assert "PAIR 1 (runs 1 and 2): NOT COMPARABLE" in report(tmp_path, made("delegated", (10, 13)), other)
+
+
+def test_the_texts_and_the_key_are_part_of_the_conditions(monkeypatch):
+    before = bench.digest()
     monkeypatch.setattr(bench, "QUESTION", "Another question")
-    saved(tmp_path, "claude-only", minutes=5)
-    assert "NOT COMPARABLE" in bench.table(bench.scores(tmp_path))
+    assert bench.digest() != before
 
 
-@pytest.mark.parametrize("off", ["no", ""])
-def test_a_run_with_other_tools_or_memory_is_marked(tmp_path, off):
-    saved(tmp_path, "claude-only", off=off)
-    assert "memory" in bench.table(bench.scores(tmp_path))
+def test_valid_pairs_with_different_settings_are_not_put_together(tmp_path, worked):
+    shown = report(tmp_path, made("delegated", (10, 13)), made("claude-only", (13, 19)),
+                   *(made(arm, used, settings="Sonnet 5.5") for arm, used in (("claude-only", (19, 24)), ("delegated", (24, 29)))))
+    assert "The pairs had different texts or settings" in shown
+
+
+def test_a_pair_without_a_worker_is_not_comparable(tmp_path, no_server):
+    shown = report(tmp_path, made("delegated", (10, 13), project="P"), made("claude-only", (13, 19)))
+    assert "PAIR 1 (runs 1 and 2): NOT COMPARABLE" in shown and "NOT A DELEGATED RUN" in shown
 
 
 def test_a_reply_without_an_answer_passes_nothing(tmp_path):
-    saved(tmp_path, "claude-only", reply="I could not finish.")
+    bench.save(tmp_path, made("claude-only", reply="I could not finish."))
     got, = bench.scores(tmp_path)
     assert passed(got) == 0 and "no readable answer" in bench.table([got])
 
@@ -398,50 +545,93 @@ def test_a_reply_without_an_answer_passes_nothing(tmp_path):
 
 @pytest.fixture
 def desk(root, tmp_path, monkeypatch):
-    """The owner's side of a run: what is typed, what is on the clipboard, and the clock."""
+    """The owner's side of a run: what is typed, what is on the clipboard, and the clock. Every answer takes 10 seconds."""
     class Desk:
-        out, copied, typed, replies = tmp_path / "results", [], [], []
+        out, copied, typed, replies, asked = tmp_path / "results", [], [], [], []
         now = SENT
+
+        def run(arm, before="12", after="17", settings="Opus 5.5, high", off="yes", other="no", go=(), replies=None, copies=("",)):
+            Desk.typed[:] = [settings, off, before, Desk.left(), *go, "", "", after, Desk.left, other, *copies]
+            Desk.replies[:] = replies or [json.dumps(perfect())]
+            return bench.main(["run", arm, str(Desk.out)])
+
+        def left():
+            return f"{(RESET - Desk.now) // timedelta(hours=1)} hr {(RESET - Desk.now) // timedelta(minutes=1) % 60} min"
     monkeypatch.setattr(bench, "_terminal", lambda: True)
     monkeypatch.setattr(bench, "_copy", Desk.copied.append)
     monkeypatch.setattr(bench, "_pasted", lambda: Desk.replies.pop(0))
     monkeypatch.setattr(bench, "_now", lambda: Desk.now)
 
     def typing(question):
+        Desk.asked.append(question)
         Desk.now += timedelta(seconds=10)
-        return Desk.typed.pop(0)
+        answer = Desk.typed.pop(0)
+        return answer() if callable(answer) else answer
     monkeypatch.setattr("builtins.input", typing)
     return Desk
 
 
+def record_of(desk, name):
+    return json.loads((desk.out / f"{name}.json").read_text())
+
+
 def test_a_run_is_recorded_step_by_step(desk, capsys):
-    desk.typed[:] = ["", "", "", "Opus 5.5, high", "yes"]  # sent, complete, copied, settings, others off
-    desk.replies[:] = [json.dumps(perfect())]
-    assert bench.main(["run", "delegated", str(desk.out)]) == 0
-    record = json.loads((desk.out / "1-delegated.json").read_text())
+    assert desk.run("delegated") == 0 and desk.typed == []
+    record = record_of(desk, "1-delegated")
     assert desk.copied == [bench.prompt("delegated", record["project"])] and record["project"].startswith("Delegation benchmark ")
-    assert (datetime.fromisoformat(record["finished"]) - datetime.fromisoformat(record["sent"])).total_seconds() == 10
+    times = [record["meter"]["before"]["at"], record["sent"], record["finished"], record["meter"]["after"]["at"]]
+    assert [(datetime.fromisoformat(at) - SENT).total_seconds() for at in times] == [30, 50, 60, 70]  # around the run, next to it
+    assert (record["meter"]["before"]["used_percent"], record["meter"]["after"]["used_percent"]) == (12, 17)
+    assert record["meter"]["other_use"] == "no" and bench.contaminated([record]) == []
     assert record["settings"] == "Opus 5.5, high" and record["others_off"] == "yes"
     shown = capsys.readouterr().out
-    assert "Claude Desktop" in shown and "CNY 20" in shown and "create_project" in shown
+    assert "Settings > Usage" in shown and "CNY 20" in shown and "create_project" in shown and "new chat" in shown
+    assert "Claude Code" in shown and "same 5-hour session" in shown and "pilot" in shown.lower()
 
 
 def test_the_claude_only_run_says_to_switch_the_server_off(desk, capsys):
-    desk.typed[:], desk.replies[:] = ["", "", "", "Opus 5.5, high", "yes"], [json.dumps(perfect())]
-    assert bench.main(["run", "claude-only", str(desk.out)]) == 0
+    assert desk.run("claude-only") == 0
     shown = capsys.readouterr().out
     assert "Switch ai-orchestra off" in shown and "CNY" not in shown
-    assert json.loads((desk.out / "1-claude-only.json").read_text())["project"] is None
+    assert record_of(desk, "1-claude-only")["project"] is None
+
+
+def test_a_reading_that_cannot_be_right_is_asked_again(desk, capsys):
+    desk.typed[:] = ["Opus 5.5, high", "yes", "88% left", "3 hr", "12", "Starts when a message is sent", "12", desk.left(), "", "",
+                     "17", desk.left, "no", ""]
+    desk.replies[:] = [json.dumps(perfect())]
+    assert bench.main(["run", "claude-only", str(desk.out)]) == 0 and desk.typed == []
+    assert record_of(desk, "1-claude-only")["meter"]["before"]["used_percent"] == 12
+    assert "0 to 100" in capsys.readouterr().out
+
+
+def test_the_second_run_completes_the_pair(desk, capsys, worked):
+    assert desk.run("delegated") == 0
+    capsys.readouterr()
+    assert desk.run("claude-only", before="17", after="21") == 0 and desk.typed == []
+    assert "Opus 5.5, high" in (shown := capsys.readouterr().out) and "completes the pair of run 1" in shown
+    records = [record_of(desk, "1-delegated"), record_of(desk, "2-claude-only")]
+    assert bench.contaminated(records) == []
+    assert "since the first reading of this pair" in " ".join(desk.asked)
+
+
+@pytest.mark.parametrize("change, reason", [({"before": "19"}, "between the two runs"), ({"settings": "Sonnet 5.5"}, "settings"), ({"off": "no"}, "memory")])
+def test_a_pair_that_is_spoiled_already_stops_before_the_prompt_is_sent(desk, capsys, change, reason):
+    assert desk.run("claude-only") == 0
+    desk.copied.clear()
+    assert desk.run("delegated", **{"before": "17", "after": "21"} | change, go=["no"]) == 1
+    shown = capsys.readouterr()
+    assert reason in shown.out and "nothing was sent" in shown.err and desk.copied == []  # a delegated run is paid
+    assert not (desk.out / "2-delegated.json").exists()
+    assert desk.run("delegated", **{"before": "17", "after": "21"} | change, go=["go"]) == 0
 
 
 def test_a_wrong_copy_can_be_repeated_or_kept(desk):
-    desk.typed[:] = ["", "", "", "", "Opus 5.5, high", "yes"]
-    desk.replies[:] = [bench.prompt("claude-only", ""), json.dumps(perfect())]  # first the prompt is still on the clipboard
-    assert bench.main(["run", "claude-only", str(desk.out)]) == 0
-    assert bench.answer_in(json.loads((desk.out / "1-claude-only.json").read_text())["reply"]) == perfect()
-    desk.typed[:], desk.replies[:] = ["", "", "", "keep", "Opus 5.5, high", "yes"], ["I could not do it."]
-    assert bench.main(["run", "claude-only", str(desk.out)]) == 0
-    assert json.loads((desk.out / "2-claude-only.json").read_text())["reply"] == "I could not do it."
+    copied = [bench.prompt("claude-only", ""), json.dumps(perfect())]  # first the prompt is still on the clipboard
+    assert desk.run("claude-only", replies=copied, copies=("", "")) == 0
+    assert bench.answer_in(record_of(desk, "1-claude-only")["reply"]) == perfect()
+    assert desk.run("claude-only", before="17", after="21", replies=["I could not do it."], copies=("", "keep")) == 0
+    assert record_of(desk, "2-claude-only")["reply"] == "I could not do it."
 
 
 def test_a_run_needs_a_person_in_terminal(desk, monkeypatch, capsys):
@@ -455,11 +645,11 @@ def test_the_prompts_can_be_read_first_and_a_folder_without_runs_is_an_error(roo
     shown = capsys.readouterr().out
     assert case.pack() in shown and bench.DELEGATE.format(project="Delegation benchmark ...") in shown
     assert bench.main(["report", str(tmp_path)]) == 1 and "no recorded run" in capsys.readouterr().err
-    saved(tmp_path, "claude-only")
+    bench.save(tmp_path, made("claude-only"))
     assert bench.main(["report", str(tmp_path)]) == 0 and "right, of 22" in capsys.readouterr().out
 
 
 def test_a_delegated_run_without_its_database_is_an_error(root, tmp_path, capsys):
-    bench.save(tmp_path, "delegated", "P", SENT, SENT, json.dumps(perfect()), "Opus 5.5, high", "yes")
+    bench.save(tmp_path, made("delegated", project="P"))
     assert bench.main(["report", str(tmp_path)]) == 1 and "no database" in capsys.readouterr().err
     assert not (root / "storage/orchestra.db").exists()

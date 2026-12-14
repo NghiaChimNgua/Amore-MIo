@@ -2,7 +2,7 @@
 
 A personal multi-agent research runtime for macOS. Claude Opus conducts. DeepSeek workers execute delegated tasks. A local Python runtime keeps every project, task, result, token count and cost in SQLite, independent of any chat history.
 
-**Status: Phases 1–2 (core infrastructure, agent orchestration), Phase 3.1 (local document import and extraction), Phase 3.2 (local OCR), Phase 3.3 (local extraction of tables and charts), Phase 3.4 (charts that exist only as a picture), Phase 3.0 (approval for document text, and hard daily spend caps for every billable call), Phase 4 (evidence registry and quality gate), Phase 5 (cost tuning: DeepSeek's off-peak rate), Phase 6 (local dashboard, without a start at login) and Phase 7 (offline benchmarks of the local parts).** Working today: persistent storage, both provider adapters, the Claude Desktop MCP server, mode switching, Keychain secrets, health checks, plans with task dependencies, a parallel worker pool with retry and crash recovery, the api-mode conductor, the CLI, local import and text extraction for PDF, DOCX, XLSX and PPTX, local OCR for scanned PDF pages, JPEG and PNG, tables with rows and columns from PDFs and scans, chart values from Office files, chart values from a picture that you approve (a first measurement with four synthetic box plots; accuracy on real charts unverified), a local check of the evidence for every finding, a read-only status page in the browser, offline benchmarks, and 804 offline tests.
+**Status: Phases 1–2 (core infrastructure, agent orchestration), Phase 3.1 (local document import and extraction), Phase 3.2 (local OCR), Phase 3.3 (local extraction of tables and charts), Phase 3.4 (charts that exist only as a picture), Phase 3.0 (approval for document text, and hard daily spend caps for every billable call), Phase 4 (evidence registry and quality gate), Phase 5 (cost tuning: DeepSeek's off-peak rate), Phase 6 (local dashboard, without a start at login) and Phase 7 (offline benchmarks of the local parts).** Working today: persistent storage, both provider adapters, the Claude Desktop MCP server, mode switching, Keychain secrets, health checks, plans with task dependencies, a parallel worker pool with retry and crash recovery, the api-mode conductor, the CLI, local import and text extraction for PDF, DOCX, XLSX and PPTX, local OCR for scanned PDF pages, JPEG and PNG, tables with rows and columns from PDFs and scans, chart values from Office files, chart values from a picture that you approve (a first measurement with four synthetic box plots; accuracy on real charts unverified), a local check of the evidence for every finding, a read-only status page in the browser, offline benchmarks, and 859 offline tests.
 
 ## Requirements
 
@@ -270,7 +270,7 @@ Back up by copying `storage/` while no `orchestra` process is writing.
 ## Tests
 
 ```bash
-uv run pytest                 # 804 offline tests, no network, no cost
+uv run pytest                 # 859 offline tests, no network, no cost
 uv run pytest -m live         # real DeepSeek and Claude calls (a few cents); needs keys
 ```
 
@@ -288,7 +288,7 @@ Measures how exactly and how fast this Mac reads text, scans, tables and stored 
 
 `PHASE7_PLAN.md` says what each number means, what the results of 2026-12-14 were, and what they do not establish: they come from clean, made-up pages, so real documents can be worse, and they say nothing about the answers of DeepSeek or Claude. Compare two results only when both show the same `inputs_sha256`. The last command also writes its 30 generated charts and scores real answers to them; `PHASE3_PLAN.md` section 3.4 says how, and why its own result is not the accuracy of DeepSeek.
 
-`uv run python -m benchmarks.delegation` guides a comparison of Claude Desktop with and without the DeepSeek workers on a small made-up task, and scores it. A person makes both runs by hand in Claude Desktop, and the delegated run is paid. No run has been made yet. `DELEGATION_BENCHMARK.md` has the steps, and says what the comparison cannot measure.
+`uv run python -m benchmarks.delegation` guides a comparison of Claude Desktop with and without the DeepSeek workers on a small made-up task, with readings of the session meter in Settings > Usage, and scores it. A person makes both runs by hand in Claude Desktop, and the delegated run is paid. No run has been made yet. `DELEGATION_BENCHMARK.md` has the steps, and says what the comparison cannot measure.
 
 ## Project layout
 
