@@ -792,3 +792,17 @@ Built on the branch `claude-desktop-benchmark-20261214`, which starts at `main` 
 - The same was done for the meter, the pairs and the guide after the review: tests first, then 32 breaks, and all of them were noticed.
 - `.venv/bin/python -B -m pytest -v -p no:cacheprovider -o faulthandler_timeout=120`, the whole offline suite, with a limit of 10 minutes: 804 passed for the first version. After the review, once: 859 passed, 0 failed, 2 deselected (live tests), in 185 seconds. Only this line changed after the run.
 - Not run: anything in Claude Desktop, and the acceptance, recovery and stress tests.
+
+## 2026-12-15 — The MCP acceptance script expects 15 tools
+
+Built on the branch `acceptance-tool-count-20261215`, which starts at `main` (`26ae55a`). Only `tests/acceptance/run_phase2_mcp.py` and this log changed. No change to `orchestra/`, the settings, the caps, the database schema or the dependencies.
+
+### Changed
+
+- The script expected the 14 tools from before Phase 3.4. It now also expects `preview_picture`, so 15 in all. The previous entry noted the gap.
+
+### Checks (commands and results)
+
+- `sandbox-exec -f isolated.sb .venv/bin/python -B tests/acceptance/run_phase2_mcp.py` in a separate clone, with a profile that denies outgoing connections and all access to the production `storage/`: 24 PASS, 0 FAIL, 15 tools listed. The script used its own root under `acceptance/phase2/roots/` and the simulated provider. The hash of the production database was the same before and after. The tracked `evidence/mcp.json` that the run rewrote was restored.
+- `.venv/bin/python -B -m pytest -q -p no:cacheprovider -o faulthandler_timeout=120`, the whole offline suite, once: 859 passed, 0 failed, 2 deselected (live tests), in 245 seconds. Only this log changed after the run.
+- Not run: `run_phase2_scenarios.py`, and the recovery, mutation and stress tests.
